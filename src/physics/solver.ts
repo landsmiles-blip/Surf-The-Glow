@@ -400,6 +400,13 @@ export function stepPhysics(
   // 1. Update hazards (drift, oscillation, rotation, pendulum swing, pulse breathing)
   for (let i = 0; i < hazards.length; i++) {
     const h = hazards[i];
+    if (h.launchTriggerX !== undefined && !h.launched) {
+      if (traveler.x >= h.launchTriggerX) {
+        h.launched = true;
+      } else {
+        continue;
+      }
+    }
     h.x += h.vx * dt;
     if (h.oscAmp > 0) {
       h.y = h.baseY + Math.sin(simTimeS * h.oscFreq + h.oscPhase) * h.oscAmp;

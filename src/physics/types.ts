@@ -100,6 +100,9 @@ export interface Hazard {
   liveRadius?: number;
   /** Nominal encounter X for D(L) geometry clustering (horizontal projectiles) */
   meetX?: number;
+  /** Optional trigger X where horizontal projectiles launch toward meetX */
+  launchTriggerX?: number;
+  launched?: boolean;
   /** Ceiling vs floor anchor orientation for stalactites/pendulums */
   anchorTop?: boolean;
   /** Fairness telegraph & H3′ telemetry */

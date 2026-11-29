@@ -16,18 +16,25 @@
     <main class="stage">
       <canvas id="game-canvas" aria-label="Surf The Glow game canvas"></canvas>
 
-      <!-- Clean minimal top-corner HUD aligned with centered arcade stage (>= 4.5:1 contrast) -->
+      <!-- Clean minimal top HUD strictly bounded within stage & viewport (zero clipping) -->
       <header class="hud-bar">
-        <div class="hud-group">
-          <span id="hud-dim" class="hud-pill">L1 · Aether Mist</span>
+        <div class="hud-group hud-group--left">
+          <span id="hud-dim" class="hud-pill hud-pill--dim">L1 · Aether Mist</span>
           <span id="hud-shards" class="hud-pill hud-pill--shards">◆ 0</span>
         </div>
-        <div class="hud-group">
-          <button id="btn-shop" type="button" class="hud-btn">Skins</button>
-          <button id="btn-mute" type="button" class="hud-btn" aria-pressed="false">
-            Sound: On
+        <div class="hud-group hud-group--right">
+          <button id="btn-shop" type="button" class="hud-btn">✦ Skins</button>
+          <button id="btn-pause" type="button" class="hud-btn">☰ Realms</button>
+          <button
+            id="btn-mute"
+            type="button"
+            class="hud-btn hud-btn--icon"
+            aria-label="Sound On"
+            aria-pressed="false"
+            title="Toggle Sound"
+          >
+            🔊
           </button>
-          <button id="btn-pause" type="button" class="hud-btn">Realms</button>
         </div>
       </header>
 
@@ -40,8 +47,8 @@
       >
         <div class="overlay-top">
           <h2 id="fail-title" class="arcade-title">
-            <span class="arcade-title-sub">LEVEL 1</span>
-            <span class="arcade-title-main">RIFT SEVERED!</span>
+            <span id="fail-title-sub" class="arcade-title-sub">LEVEL 1</span>
+            <span id="fail-title-main" class="arcade-title-main">RIFT SEVERED!</span>
           </h2>
         </div>
 
@@ -54,25 +61,8 @@
           <p id="fail-pb" class="card-sub">BEST 0m</p>
 
           <div class="journey-widget" aria-hidden="true">
-            <div class="dim-emblem dim-emblem--d1">
-              <svg viewBox="0 0 48 48" width="44" height="44" focusable="false">
-                <defs>
-                  <linearGradient id="emblem-d1-sky" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stop-color="#0A2B40" />
-                    <stop offset="65%" stop-color="#1E7B8C" />
-                    <stop offset="100%" stop-color="#B8F0FA" />
-                  </linearGradient>
-                </defs>
-                <circle cx="24" cy="24" r="22" fill="url(#emblem-d1-sky)" />
-                <path
-                  d="M7 29 Q17 22 28 28 T42 25"
-                  fill="none"
-                  stroke="#FFFFFF"
-                  stroke-width="2.6"
-                  stroke-linecap="round"
-                />
-                <circle cx="20" cy="20" r="4.2" fill="#FFFFFF" stroke="#7FFFFF" stroke-width="1.6" />
-              </svg>
+            <div id="fail-emblem-from" class="dim-emblem">
+              <span class="emblem-code">L1</span>
             </div>
 
             <div class="journey-track">
@@ -98,24 +88,8 @@
               </div>
             </div>
 
-            <div class="dim-emblem dim-emblem--d2">
-              <svg viewBox="0 0 48 48" width="44" height="44" focusable="false">
-                <defs>
-                  <linearGradient id="emblem-d2-sky" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stop-color="#1A0C36" />
-                    <stop offset="100%" stop-color="#4A227A" />
-                  </linearGradient>
-                </defs>
-                <circle cx="24" cy="24" r="22" fill="url(#emblem-d2-sky)" />
-                <path
-                  d="M24 11 L28 20 L37 24 L28 28 L24 37 L20 28 L11 24 L20 20 Z"
-                  fill="#170B2A"
-                  stroke="#FF5E8A"
-                  stroke-width="2.2"
-                  stroke-linejoin="round"
-                />
-                <circle cx="24" cy="24" r="3" fill="#F5E6A8" />
-              </svg>
+            <div id="fail-emblem-to" class="dim-emblem">
+              <span class="emblem-code">L2</span>
             </div>
           </div>
         </div>
@@ -131,6 +105,7 @@
         <p class="card-kicker">DIMENSIONAL PORTAL CROSSED</p>
         <h2 id="complete-title" class="arcade-title-portal">REALM TRAVERSED!</h2>
         <p id="complete-stars" class="complete-stars">★★★</p>
+        <p id="complete-shards" class="complete-shards">+0 Shards (0/0)</p>
         <div id="complete-unlock-banner" class="unlock-banner">NEW REALM UNLOCKED!</div>
 
         <!-- Opt-in Rewarded Ad Multiplier Gauge (x2 - x5, strictly gated on REWARDED_STATE_CHANGED === 'rewarded') -->
@@ -157,40 +132,49 @@
       </section>
     </main>
 
-    <!-- Native modal <dialog>: browser handles Esc, focus trap, inert background, top layer -->
+    <!-- Native modal <dialog>: clean 2-tab Skins + Realms menu (Esc closes natively) -->
     <dialog id="pause-dialog" class="menu-dialog" aria-labelledby="pause-dialog-title">
       <div class="dialog-header">
-        <h1 id="pause-dialog-title" class="dialog-title">Surf The Glow</h1>
+        <div class="dialog-title-wrap">
+          <h1 id="pause-dialog-title" class="dialog-title">Surf The Glow</h1>
+          <span id="shop-wallet" class="wallet-pill">◆ 0</span>
+        </div>
         <form method="dialog">
           <button type="submit" value="close" class="close-btn" aria-label="Close menu">✕</button>
         </form>
       </div>
 
+      <div class="dialog-tabs" role="tablist">
+        <button id="tab-skins" type="button" role="tab" class="tab-btn" aria-selected="false">
+          Skins
+        </button>
+        <button id="tab-realms" type="button" role="tab" class="tab-btn" aria-selected="true">
+          Realms
+        </button>
+      </div>
+
       <div class="dialog-body">
-        <button id="btn-resume" type="button" class="primary-btn" autofocus>Resume</button>
-
-        <div class="dialog-section">
-          <div class="section-row">
-            <h2 class="dialog-label">Skin Shop</h2>
-            <span id="shop-wallet" class="wallet-pill">◆ 0</span>
-          </div>
+        <section id="panel-skins" class="dialog-section" role="tabpanel" hidden>
           <div id="skin-shop-list" class="skin-grid"></div>
-        </div>
+        </section>
 
-        <div class="dialog-section">
-          <h2 class="dialog-label">Realms (L1–L20 &amp; Infinite L21+)</h2>
+        <section id="panel-realms" class="dialog-section" role="tabpanel">
           <div id="realm-list" class="realm-grid"></div>
           <button id="btn-infinite-loop" type="button" class="secondary-btn">
             Infinite Astral Loop (L21+)
           </button>
-        </div>
+          <button id="btn-qa-unlock" type="button" class="qa-toggle-btn" aria-pressed="false">
+            QA Preview: Unlock All Realms (Off)
+          </button>
+        </section>
 
-        <div class="dialog-section">
+        <div class="dialog-footer">
+          <button id="btn-resume" type="button" class="primary-btn" autofocus>Resume</button>
           <button id="btn-hand-toggle" type="button" class="secondary-btn" hidden>
             Pad Layout: Full-Width Bottom
           </button>
           <button id="btn-export-telemetry" type="button" class="secondary-btn">
-            Export Telemetry JSON (Dev)
+            Export Telemetry JSON
           </button>
         </div>
       </div>

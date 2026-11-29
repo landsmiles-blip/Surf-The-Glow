@@ -223,7 +223,7 @@ export class RiftlineRenderer {
   }
 
   private ensureRealmSprites(palette: RealmPalette): BootSprites | null {
-    const key = `${palette.levelId}_${palette.bgTop}_${palette.wispRgb}`;
+    const key = `${palette.levelId}_${palette.dimensionId}_${palette.bgTop}_${palette.wispRgb}`;
     if (this.sprites && this.cachedSpriteRealmKey === key) {
       return this.sprites;
     }
@@ -318,40 +318,144 @@ export class RiftlineRenderer {
 
     const pctx = peaks.getContext('2d')!;
     pctx.clearRect(0, 0, 640, 340);
-    this.bakeSoftPeaks(
-      pctx,
-      640,
-      340,
-      [
-        [0, 340, 140, 62 + (palette.levelId % 3) * 8, 305, 340],
-        [200, 340, 360, 40 + (palette.levelId % 4) * 6, 530, 340],
-        [425, 340, 570, 82 + (palette.levelId % 2) * 10, 640, 250],
-      ],
-      palette.peakTop,
-      palette.peakBot,
-      palette.ribbonGlow,
-    );
+    this.bakeDimensionLandmarks(pctx, 640, 340, palette);
 
     this.cachedSpriteRealmKey = key;
     this.sprites = { bokehOrb, goldBokehOrb, cloudDeck, peaks, wisps };
     return this.sprites;
   }
 
-  private bakeSoftPeaks(
+  private bakeDimensionLandmarks(
     pctx: CanvasRenderingContext2D,
     w: number,
     h: number,
-    peaks: Array<[number, number, number, number, number, number]>,
-    topColor: string,
-    botColor: string,
-    _rimMist: string,
+    palette: RealmPalette,
   ): void {
     const grad = pctx.createLinearGradient(0, 34, 0, h);
-    grad.addColorStop(0, topColor);
-    grad.addColorStop(0.72, botColor);
+    grad.addColorStop(0, palette.peakTop);
+    grad.addColorStop(0.75, palette.peakBot);
     grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    const rimRgb = this.getRgbTuple(palette.ribbonGlow);
 
-    // Smooth rounded atmospheric mountain ridges (zero hard wireframe triangles)
+    if (palette.dimensionId === 2) {
+      // D2 Velvet Prism: Angular crystalline prism spires
+      const spires: Array<[number, number, number]> = [
+        [95, 76, 86],
+        [255, 48, 108],
+        [430, 88, 78],
+        [565, 58, 96],
+      ];
+      for (const [cx, tipY, hw] of spires) {
+        for (const offset of [0, -w, w]) {
+          const x = cx + offset;
+          pctx.save();
+          pctx.globalAlpha = 0.68;
+          pctx.fillStyle = grad;
+          pctx.beginPath();
+          pctx.moveTo(x - hw, h);
+          pctx.lineTo(x - hw * 0.42, tipY + 62);
+          pctx.lineTo(x, tipY);
+          pctx.lineTo(x + hw * 0.48, tipY + 74);
+          pctx.lineTo(x + hw, h);
+          pctx.closePath();
+          pctx.fill();
+
+          pctx.globalAlpha = 0.2;
+          pctx.fillStyle = `rgba(${rimRgb}, 0.25)`;
+          pctx.beginPath();
+          pctx.moveTo(x, tipY);
+          pctx.lineTo(x + hw * 0.48, tipY + 74);
+          pctx.lineTo(x + hw * 0.1, h);
+          pctx.lineTo(x, tipY);
+          pctx.closePath();
+          pctx.fill();
+          pctx.restore();
+        }
+      }
+      return;
+    }
+
+    if (palette.dimensionId === 3) {
+      // D3 Umbral Spire: jagged cavern stalagmites
+      const spires: Array<[number, number, number]> = [
+        [75, 118, 42],
+        [185, 62, 54],
+        [330, 96, 48],
+        [475, 52, 58],
+        [585, 110, 40],
+      ];
+      for (const [cx, tipY, hw] of spires) {
+        for (const offset of [0, -w, w]) {
+          const x = cx + offset;
+          pctx.save();
+          pctx.globalAlpha = 0.72;
+          pctx.fillStyle = grad;
+          pctx.beginPath();
+          pctx.moveTo(x - hw, h);
+          pctx.lineTo(x - hw * 0.45, h - (h - tipY) * 0.56);
+          pctx.lineTo(x, tipY);
+          pctx.lineTo(x + hw * 0.45, h - (h - tipY) * 0.56);
+          pctx.lineTo(x + hw, h);
+          pctx.closePath();
+          pctx.fill();
+
+          pctx.globalAlpha = 0.18;
+          pctx.strokeStyle = palette.ribbonGlow;
+          pctx.lineWidth = 1.5;
+          pctx.beginPath();
+          pctx.moveTo(x, tipY + 8);
+          pctx.lineTo(x, h - 30);
+          pctx.stroke();
+          pctx.restore();
+        }
+      }
+      return;
+    }
+
+    if (palette.dimensionId === 4) {
+      // D4 Solar Drift: Eclipsed solar corona silhouette behind volcanic ridges
+      pctx.save();
+      const sunX = 320;
+      const sunY = 178;
+      const sunR = 112;
+      const coronaGrad = pctx.createRadialGradient(sunX, sunY, sunR * 0.65, sunX, sunY, sunR * 1.65);
+      coronaGrad.addColorStop(0, 'rgba(0, 0, 0, 0)');
+      coronaGrad.addColorStop(0.42, `rgba(${rimRgb}, 0.24)`);
+      coronaGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      pctx.fillStyle = coronaGrad;
+      pctx.beginPath();
+      pctx.arc(sunX, sunY, sunR * 1.65, 0, Math.PI * 2);
+      pctx.fill();
+
+      pctx.globalAlpha = 0.55;
+      pctx.fillStyle = palette.bgTop;
+      pctx.beginPath();
+      pctx.arc(sunX, sunY, sunR * 0.85, 0, Math.PI * 2);
+      pctx.fill();
+      pctx.restore();
+    }
+
+    if (palette.dimensionId === 5) {
+      // D5 Astral Crown: tall observatory monolith silhouettes + sacred orbital ring
+      pctx.save();
+      pctx.globalAlpha = 0.22;
+      pctx.strokeStyle = palette.ribbonGlow;
+      pctx.lineWidth = 1.5;
+      pctx.beginPath();
+      pctx.arc(320, 175, 118, 0, Math.PI * 2);
+      pctx.stroke();
+      pctx.beginPath();
+      pctx.arc(320, 175, 86, 0, Math.PI * 2);
+      pctx.stroke();
+      pctx.restore();
+    }
+
+    // D1 Aether Mist (and horizon ridge base for D4/D5): smooth rounded mountain ridges
+    const peaks: Array<[number, number, number, number, number, number]> = [
+      [0, 340, 140, 62 + (palette.levelId % 3) * 8, 305, 340],
+      [200, 340, 360, 40 + (palette.levelId % 4) * 6, 530, 340],
+      [425, 340, 570, 82 + (palette.levelId % 2) * 10, 640, 250],
+    ];
     for (const [x0, y0, px, py, x1, y1] of peaks) {
       for (const offset of [0, -w, w]) {
         const ax = x0 + offset;
@@ -603,6 +707,43 @@ export class RiftlineRenderer {
     ctx.closePath();
     ctx.fill();
     ctx.restore();
+
+    // 3b. Dimension-distinct sky atmosphere (D5 astrolabe rings / Bonus Rift warp tunnel)
+    if (state.isBonusRift) {
+      ctx.save();
+      const cx = playfield.x + playfield.w * 0.65;
+      const cy = playfield.y + playfield.h * 0.5;
+      ctx.strokeStyle = palette.ribbonGlow;
+      ctx.lineWidth = 1.4;
+      for (let i = 0; i < 4; i++) {
+        const t = ((state.simTimeS * 0.28 + i * 0.25) % 1);
+        const rx = (36 + t * playfield.w * 0.68);
+        const ry = (60 + t * playfield.h * 0.52);
+        ctx.globalAlpha = Math.sin(t * Math.PI) * 0.14;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    } else if (state.dimensionId === 5) {
+      ctx.save();
+      const cx = playfield.x + playfield.w * 0.5;
+      const cy = playfield.y + playfield.h * 0.28;
+      const r = playfield.w * 0.32;
+      ctx.globalAlpha = 0.11;
+      ctx.strokeStyle = palette.ribbonGlow;
+      ctx.lineWidth = 1.25;
+      ctx.setLineDash([8, 12]);
+      ctx.lineDashOffset = state.simTimeS * 14;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.arc(cx, cy, r * 0.68, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
 
     // 4. Deep silhouette astral peaks & subtle swirling nebula wisps (alpha <= 0.24)
     if (this.sprites) {
@@ -1788,40 +1929,26 @@ export class RiftlineRenderer {
           break;
         }
 
-        case 'orb':
-        case 'comet': {
-          const isComet = kind === 'comet';
+        case 'orb': {
           const r = Math.max(8, w * TUNING.ORB_RADIUS_RATIO + 1 * layout.worldScale);
           const tailDir = h.vx > 20 ? -1 : 1;
           const faceDir = -tailDir;
 
           ctx.save();
           ctx.rotate(-h.angle);
-          const tailLen = r * (isComet ? 3.8 : 2.65);
+          const tailLen = r * 2.65;
           const tailGrad = ctx.createLinearGradient(0, 0, tailDir * tailLen, 0);
           tailGrad.addColorStop(0, palette.hazardRim);
           tailGrad.addColorStop(0.42, palette.ribbonGlow);
           tailGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
-          ctx.globalAlpha = (isComet ? 0.56 : 0.38) * pulse;
+          ctx.globalAlpha = 0.38 * pulse;
           ctx.fillStyle = tailGrad;
           ctx.beginPath();
-          ctx.moveTo(0, -r * (isComet ? 0.92 : 0.72));
+          ctx.moveTo(0, -r * 0.72);
           ctx.lineTo(tailDir * tailLen, 0);
-          ctx.lineTo(0, r * (isComet ? 0.92 : 0.72));
+          ctx.lineTo(0, r * 0.72);
           ctx.closePath();
           ctx.fill();
-
-          if (isComet) {
-            ctx.strokeStyle = palette.hazardRim;
-            ctx.lineWidth = Math.max(1.2, rimPx * 0.55);
-            ctx.globalAlpha = 0.48;
-            ctx.beginPath();
-            ctx.moveTo(tailDir * r * 0.7, -r * 0.5);
-            ctx.lineTo(tailDir * tailLen * 0.88, -r * 0.12);
-            ctx.moveTo(tailDir * r * 0.7, r * 0.5);
-            ctx.lineTo(tailDir * tailLen * 0.88, r * 0.12);
-            ctx.stroke();
-          }
           ctx.restore();
 
           const orbGrad = ctx.createRadialGradient(-r * 0.25, -r * 0.25, r * 0.1, 0, 0, r);
@@ -1858,7 +1985,76 @@ export class RiftlineRenderer {
           break;
         }
 
+        case 'comet': {
+          const r = Math.max(9, w * TUNING.ORB_RADIUS_RATIO + 1.5 * layout.worldScale);
+          const tailDir = h.vx > 20 ? -1 : 1;
+          const faceDir = -tailDir;
+
+          // Blazing dual-tone plasma comet wake (high speed readability, zero googly eyes)
+          ctx.save();
+          ctx.rotate(-h.angle);
+          const tailLen = r * 4.4;
+          const outerTail = ctx.createLinearGradient(0, 0, tailDir * tailLen, 0);
+          outerTail.addColorStop(0, palette.hazardRim);
+          outerTail.addColorStop(0.35, palette.hazardAccent);
+          outerTail.addColorStop(1, 'rgba(255, 255, 255, 0)');
+          ctx.globalAlpha = 0.62 * pulse;
+          ctx.fillStyle = outerTail;
+          ctx.beginPath();
+          ctx.moveTo(0, -r * 1.05);
+          ctx.lineTo(tailDir * tailLen, 0);
+          ctx.lineTo(0, r * 1.05);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.globalAlpha = 0.72;
+          ctx.strokeStyle = '#FFFFFF';
+          ctx.lineWidth = Math.max(1.4, rimPx * 0.65);
+          ctx.beginPath();
+          ctx.moveTo(tailDir * r * 0.4, -r * 0.42);
+          ctx.lineTo(tailDir * tailLen * 0.78, -r * 0.1);
+          ctx.moveTo(tailDir * r * 0.4, r * 0.42);
+          ctx.lineTo(tailDir * tailLen * 0.78, r * 0.1);
+          ctx.stroke();
+
+          // White-hot leading bow shock arc
+          ctx.strokeStyle = '#FFFFFF';
+          ctx.lineWidth = Math.max(1.8, rimPx * 0.8);
+          ctx.globalAlpha = 0.85;
+          ctx.beginPath();
+          ctx.arc(0, 0, r * 1.24, faceDir > 0 ? -0.95 : Math.PI - 0.95, faceDir > 0 ? 0.95 : Math.PI + 0.95);
+          ctx.stroke();
+          ctx.restore();
+
+          const coreGrad = ctx.createRadialGradient(faceDir * r * 0.25, 0, r * 0.1, 0, 0, r);
+          coreGrad.addColorStop(0, palette.bgMid2);
+          coreGrad.addColorStop(0.58, palette.hazardFill);
+          coreGrad.addColorStop(1, palette.bgTop);
+          ctx.fillStyle = coreGrad;
+          ctx.beginPath();
+          ctx.arc(0, 0, r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.shadowBlur = 0;
+          // Faceted fiery core diamond inside the meteor head
+          ctx.fillStyle = palette.hazardAccent;
+          ctx.beginPath();
+          ctx.moveTo(faceDir * r * 0.56, 0);
+          ctx.lineTo(0, -r * 0.42);
+          ctx.lineTo(-faceDir * r * 0.46, 0);
+          ctx.lineTo(0, r * 0.42);
+          ctx.closePath();
+          ctx.fill();
+          ctx.fillStyle = '#FFFFFF';
+          ctx.beginPath();
+          ctx.arc(faceDir * r * 0.16, 0, Math.max(2, r * 0.2), 0, Math.PI * 2);
+          ctx.fill();
+          break;
+        }
+
         case 'stalactite': {
+          // D3 Faceted Obsidian Crystal Spire (geometric runes, zero googly eyes)
           const dir = h.anchorTop === false ? -1 : 1;
           const hw = w * 0.5;
           const tipW = hw * TUNING.STALACTITE_TIP_WIDTH_RATIO;
@@ -1866,9 +2062,9 @@ export class RiftlineRenderer {
           const tipY = dir * ht;
 
           const spireGrad = ctx.createLinearGradient(-hw, 0, hw, tipY);
-          spireGrad.addColorStop(0, palette.bgBottom);
+          spireGrad.addColorStop(0, palette.bgTop);
           spireGrad.addColorStop(0.55, palette.hazardFill);
-          spireGrad.addColorStop(1, palette.bgTop);
+          spireGrad.addColorStop(1, palette.bgMid2);
           ctx.fillStyle = spireGrad;
 
           ctx.beginPath();
@@ -1884,40 +2080,52 @@ export class RiftlineRenderer {
           ctx.stroke();
 
           ctx.shadowBlur = 0;
+          // Left bevel sheen
           const accRgb = this.getRgbTuple(palette.hazardAccent);
-          ctx.strokeStyle = `rgba(${accRgb}, 0.42)`;
-          ctx.lineWidth = Math.max(1.2, rimPx * 0.45);
+          ctx.fillStyle = `rgba(${accRgb}, 0.14)`;
           ctx.beginPath();
-          ctx.moveTo(0, dir * 8);
-          ctx.lineTo(0, tipY - dir * 10);
+          ctx.moveTo(-hw * 0.85, 0);
+          ctx.lineTo(0, 0);
+          ctx.lineTo(0, tipY);
+          ctx.lineTo(-tipW * 0.42, tipY - dir * 4);
+          ctx.lineTo(-hw * 0.74, midY);
+          ctx.closePath();
+          ctx.fill();
+
+          // Luminous etched rune conduit & crystal diamond node
+          ctx.strokeStyle = palette.hazardAccent;
+          ctx.globalAlpha = 0.78;
+          ctx.lineWidth = Math.max(1.3, rimPx * 0.48);
+          ctx.beginPath();
+          ctx.moveTo(0, dir * 10);
+          ctx.lineTo(0, tipY - dir * 12);
           ctx.stroke();
 
-          this.drawCuteEyes(
-            ctx,
-            0,
-            dir * ht * 0.28,
-            Math.max(4, hw * 0.34),
-            Math.max(2, hw * 0.16),
-            -0.3,
-            0,
-            blink,
-            '#FFF8E2',
-            palette.hazardRim,
-          );
+          const runeY = dir * ht * 0.34;
+          const runeR = Math.max(4, hw * 0.3);
+          ctx.fillStyle = palette.hazardAccent;
+          ctx.beginPath();
+          ctx.moveTo(0, runeY - runeR * 1.3);
+          ctx.lineTo(runeR * 0.7, runeY);
+          ctx.lineTo(0, runeY + runeR * 1.3);
+          ctx.lineTo(-runeR * 0.7, runeY);
+          ctx.closePath();
+          ctx.fill();
+          ctx.globalAlpha = 1;
           break;
         }
 
         case 'pendulum': {
+          // D3 Ornate Astral Censer Pendulum (segmented energy chain + faceted prism bob)
           const dir = h.anchorTop === false ? -1 : 1;
           const bx = Math.sin(h.angle) * ht;
           const by = dir * Math.cos(h.angle) * ht;
           const bobR = w * 0.5;
 
-          // Subtle swing arc guide so players read the sweep effortlessly
           ctx.shadowBlur = 0;
           const swingAmp = h.swingAmp ?? 0.45;
           ctx.save();
-          ctx.globalAlpha = 0.22;
+          ctx.globalAlpha = 0.24;
           ctx.strokeStyle = palette.hazardRim;
           ctx.lineWidth = Math.max(1.2, rimPx * 0.4);
           ctx.setLineDash([5, 6]);
@@ -1929,7 +2137,7 @@ export class RiftlineRenderer {
           ctx.setLineDash([]);
           ctx.restore();
 
-          // Luminous energy chain/rod
+          // Luminous segmented energy chain
           ctx.strokeStyle = palette.hazardRim;
           ctx.lineWidth = Math.max(2.5, TUNING.PENDULUM_ROD_HALF_WIDTH_U * 1.45 * layout.worldScale);
           ctx.beginPath();
@@ -1937,48 +2145,72 @@ export class RiftlineRenderer {
           ctx.lineTo(bx, by);
           ctx.stroke();
 
-          // Anchor crystal jewel
+          ctx.fillStyle = palette.hazardAccent;
+          for (let k = 1; k <= 3; k++) {
+            const f = k * 0.22;
+            ctx.beginPath();
+            ctx.arc(bx * f, by * f, Math.max(2, bobR * 0.14), 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          // Diamond anchor crystal
+          const pivR = Math.max(5, bobR * 0.36);
           ctx.fillStyle = palette.hazardAccent;
           ctx.beginPath();
-          ctx.arc(0, 0, Math.max(4, bobR * 0.32), 0, Math.PI * 2);
+          ctx.moveTo(0, -pivR);
+          ctx.lineTo(pivR, 0);
+          ctx.lineTo(0, pivR);
+          ctx.lineTo(-pivR, 0);
+          ctx.closePath();
           ctx.fill();
 
-          // Swinging lantern bob with 3u rim
+          // Faceted octagonal censer bob with bright 3u rim & inner crystal star
           ctx.shadowColor = palette.ribbonGlow;
-          ctx.shadowBlur = 12 * pulse;
+          ctx.shadowBlur = 13 * pulse;
           ctx.fillStyle = palette.hazardFill;
           ctx.strokeStyle = palette.hazardRim;
           ctx.lineWidth = rimPx;
           ctx.beginPath();
-          ctx.arc(bx, by, bobR, 0, Math.PI * 2);
+          for (let v = 0; v < 8; v++) {
+            const va = h.angle + (v * Math.PI) / 4;
+            const px = bx + Math.cos(va) * bobR;
+            const py = by + Math.sin(va) * bobR;
+            if (v === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          ctx.closePath();
           ctx.fill();
           ctx.stroke();
 
           ctx.shadowBlur = 0;
-          this.drawCuteEyes(
-            ctx,
-            bx,
-            by,
-            Math.max(3.2, bobR * 0.34),
-            Math.max(1.8, bobR * 0.2),
-            -0.25,
-            0,
-            blink,
-            '#FFF8E2',
-            palette.hazardRim,
-          );
+          ctx.strokeStyle = palette.hazardAccent;
+          ctx.lineWidth = Math.max(1.4, rimPx * 0.45);
+          ctx.beginPath();
+          ctx.arc(bx, by, bobR * 0.54, 0, Math.PI * 2);
+          ctx.stroke();
+
+          const coreR = Math.max(3.5, bobR * 0.32);
+          ctx.fillStyle = '#FFFFFF';
+          ctx.beginPath();
+          ctx.moveTo(bx, by - coreR);
+          ctx.lineTo(bx + coreR, by);
+          ctx.lineTo(bx, by + coreR);
+          ctx.lineTo(bx - coreR, by);
+          ctx.closePath();
+          ctx.fill();
           break;
         }
 
         case 'pulse_ring': {
+          // D4 Solar Eclipse Corona Ring (dramatic eclipsed core + golden corona + rotating solar flares)
           const baseR = w * 0.5;
           const liveR = (h.liveRadius ?? h.width * 0.5) * layout.worldScale;
           const maxR = baseR * (1 + (h.pulseAmp ?? 0));
 
-          // Fairness max-expansion telegraph ring
+          // Dashed outer max-expansion fairness ring
           ctx.shadowBlur = 0;
           ctx.save();
-          ctx.globalAlpha = 0.26;
+          ctx.globalAlpha = 0.28;
           ctx.strokeStyle = palette.hazardRim;
           ctx.lineWidth = Math.max(1.2, rimPx * 0.42);
           ctx.setLineDash([6, 6]);
@@ -1988,14 +2220,26 @@ export class RiftlineRenderer {
           ctx.setLineDash([]);
           ctx.restore();
 
-          // Pulsing solar core + luminous 3u rim
+          // Soft luminous corona bloom around eclipse rim
+          const rimRgb = this.getRgbTuple(palette.hazardRim);
+          const accRgb = this.getRgbTuple(palette.hazardAccent);
+          const haloGrad = ctx.createRadialGradient(0, 0, liveR * 0.72, 0, 0, liveR * 1.24);
+          haloGrad.addColorStop(0, `rgba(${rimRgb}, 0)`);
+          haloGrad.addColorStop(0.55, `rgba(${accRgb}, 0.28)`);
+          haloGrad.addColorStop(1, `rgba(${rimRgb}, 0)`);
+          ctx.fillStyle = haloGrad;
+          ctx.beginPath();
+          ctx.arc(0, 0, liveR * 1.24, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Deep eclipsed core + sharp 3u luminous outer rim
           ctx.shadowColor = palette.hazardRim;
           ctx.shadowBlur = 14 * pulse;
-          const pGrad = ctx.createRadialGradient(0, 0, liveR * 0.15, 0, 0, liveR);
-          pGrad.addColorStop(0, palette.bgBottom);
-          pGrad.addColorStop(0.65, palette.hazardFill);
-          pGrad.addColorStop(1, palette.bgTop);
-          ctx.fillStyle = pGrad;
+          const eGrad = ctx.createRadialGradient(0, 0, liveR * 0.1, 0, 0, liveR);
+          eGrad.addColorStop(0, palette.bgTop);
+          eGrad.addColorStop(0.7, palette.hazardFill);
+          eGrad.addColorStop(1, palette.bgMid2);
+          ctx.fillStyle = eGrad;
           ctx.strokeStyle = palette.hazardRim;
           ctx.lineWidth = rimPx;
           ctx.beginPath();
@@ -2004,27 +2248,34 @@ export class RiftlineRenderer {
           ctx.stroke();
 
           ctx.shadowBlur = 0;
+          // Bright inner corona ring
           ctx.strokeStyle = palette.hazardAccent;
-          ctx.lineWidth = Math.max(1.4, rimPx * 0.45);
+          ctx.lineWidth = Math.max(1.6, rimPx * 0.5);
           ctx.beginPath();
-          ctx.arc(0, 0, liveR * 0.62, 0, Math.PI * 2);
+          ctx.arc(0, 0, liveR * 0.64, 0, Math.PI * 2);
           ctx.stroke();
 
-          ctx.save();
-          ctx.rotate(-h.angle);
-          this.drawCuteEyes(
-            ctx,
-            0,
-            0,
-            Math.max(4, liveR * 0.28),
-            Math.max(2.1, liveR * 0.15),
-            -0.3,
-            0,
-            blink,
-            '#FFF8E2',
-            palette.hazardRim,
-          );
-          ctx.restore();
+          // 4 rotating curved solar flare arcs
+          ctx.strokeStyle = palette.hazardAccent;
+          ctx.lineWidth = Math.max(1.6, rimPx * 0.55);
+          ctx.lineCap = 'round';
+          for (let f = 0; f < 4; f++) {
+            const a0 = state.simTimeS * 1.6 + h.oscPhase + (f * Math.PI) / 2;
+            ctx.beginPath();
+            ctx.arc(0, 0, liveR * 0.84, a0, a0 + 0.58);
+            ctx.stroke();
+          }
+
+          // Crisp center star glint
+          const glintR = Math.max(4, liveR * 0.16);
+          ctx.fillStyle = '#FFFFFF';
+          ctx.beginPath();
+          ctx.moveTo(0, -glintR);
+          ctx.lineTo(glintR * 0.5, 0);
+          ctx.lineTo(0, glintR);
+          ctx.lineTo(-glintR * 0.5, 0);
+          ctx.closePath();
+          ctx.fill();
           break;
         }
 
@@ -2801,19 +3052,45 @@ export class RiftlineRenderer {
   ): void {
     const rightEdgeWorld = state.cameraX + TUNING.WORLD_WIDTH;
     const leadDist = TUNING.BASE_VX * TUNING.TELEGRAPH_LEAD_S;
+    const minSy = layout.playfield.y + 28;
+    const maxSy = layout.playfield.y + layout.playfield.h - 28;
 
     for (const h of state.hazards) {
       const distAhead = h.x - h.width * 0.5 - rightEdgeWorld;
       const effLead = leadDist + Math.max(0, -h.vx) * TUNING.TELEGRAPH_LEAD_S;
-      if (distAhead <= 0 || distAhead > effLead) continue;
+      const maxWindow = h.kind === 'comet' ? effLead * 1.45 : effLead;
+      if (distAhead <= 0 || distAhead > maxWindow) continue;
 
-      const urgency = 1 - distAhead / effLead;
+      let visualY = h.y;
+      if (h.kind === 'stalactite') {
+        const dir = h.anchorTop === false ? -1 : 1;
+        visualY = h.y + dir * h.height * 0.5;
+      } else if (h.kind === 'pendulum') {
+        const dir = h.anchorTop === false ? -1 : 1;
+        visualY = h.y + dir * Math.cos(h.angle) * h.height;
+      }
+
+      const urgency = Math.max(0, Math.min(1, 1 - distAhead / maxWindow));
       const sx = layout.playfield.x + layout.playfield.w - 16;
-      const sy = layout.playfield.y + h.y * layout.worldScale;
+      const sy = Math.max(minSy, Math.min(maxSy, layout.playfield.y + visualY * layout.worldScale));
       const sz = 7.5 + urgency * 6;
       const flash = 0.68 + 0.32 * Math.sin(state.simTimeS * 16);
 
       ctx.save();
+      if (h.kind === 'comet') {
+        // Horizontal dashed trajectory telegraph beam across right side of playfield
+        ctx.globalAlpha = 0.25 + urgency * 0.35;
+        ctx.strokeStyle = palette.telegraphColor;
+        ctx.lineWidth = Math.max(1.5, 2 * layout.worldScale);
+        ctx.setLineDash([8, 8]);
+        ctx.lineDashOffset = state.simTimeS * 90;
+        ctx.beginPath();
+        ctx.moveTo(layout.playfield.x + layout.playfield.w * 0.45, sy);
+        ctx.lineTo(sx - sz, sy);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
       ctx.translate(sx, sy);
       ctx.globalAlpha = flash;
       ctx.fillStyle = palette.telegraphColor;
@@ -3228,6 +3505,11 @@ export class RiftlineRenderer {
       ctx.fillStyle = state.retryArmed ? '#FFFFFF' : 'rgba(255, 255, 255, 0.38)';
       ctx.font = `800 ${retrySize}px system-ui, -apple-system, sans-serif`;
       ctx.fillText(state.retryArmed ? 'TAP TO RESTART' : '…', cx, cy, maxTextW);
+    } else if (state.phase === 'complete') {
+      const doneSize = Math.max(13, Math.min(18, Math.floor(padActive.w * 0.06)));
+      ctx.fillStyle = 'rgba(232, 248, 255, 0.72)';
+      ctx.font = `800 ${doneSize}px system-ui, -apple-system, sans-serif`;
+      ctx.fillText('PORTAL TRAVERSED ✦', cx, cy, maxTextW);
     }
 
     ctx.restore();

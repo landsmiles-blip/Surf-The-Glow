@@ -176,6 +176,25 @@ try {
     const dprCapped = L.dpr <= 2 && snap.canvasWidth <= vp.w * 2 + 1 && snap.canvasHeight <= vp.h * 2 + 1;
     const modeOk = L.mode === 'bottom-pad' && padDirectlyBelow && fullWidthDeck;
 
+    const hudCheck = await page.evaluate(({ vw, vh }) => {
+      const items = [...document.querySelectorAll('.hud-bar .hud-pill, .hud-bar .hud-btn')];
+      const rects = items.map((el) => {
+        const r = el.getBoundingClientRect();
+        return { id: el.id, left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+      });
+      const inBounds = rects.every((r) => r.left >= -0.5 && r.right <= vw + 0.5 && r.top >= -0.5 && r.bottom <= vh + 0.5);
+      let noHudOverlap = true;
+      for (let i = 0; i < rects.length; i++) {
+        for (let j = i + 1; j < rects.length; j++) {
+          const a = rects[i];
+          const b = rects[j];
+          const sep = a.right <= b.left + 0.5 || b.right <= a.left + 0.5 || a.bottom <= b.top + 0.5 || b.bottom <= a.top + 0.5;
+          if (!sep) noHudOverlap = false;
+        }
+      }
+      return { inBounds, noHudOverlap };
+    }, { vw: vp.w, vh: vp.h });
+
     viewportResults.push({
       label: vp.label,
       mode: L.mode,
@@ -190,7 +209,8 @@ try {
       fullWidthDeck,
       dprCapped,
       modeOk,
-      passed: pfInBounds && padInBounds && noOverlap && dprCapped && modeOk,
+      hudInBounds: hudCheck.inBounds && hudCheck.noHudOverlap,
+      passed: pfInBounds && padInBounds && noOverlap && dprCapped && modeOk && hudCheck.inBounds && hudCheck.noHudOverlap,
     });
 
     await context.close();
@@ -372,10 +392,43 @@ try {
       interstitialCallsOnBoot: window.__AD_CALLS__.interstitial,
     };
   });
+
+  // Verify Portal Complete Overlay + Rewarded Panel fit without clipping on Portrait 390x844 & Landscape 844x390
+  const checkVictoryOverlayFit = async () => {
+    return adPage.evaluate(() => {
+      const ov = document.getElementById('overlay-complete');
+      document.getElementById('overlay-fail').hidden = true;
+      document.getElementById('rewarded-panel').hidden = false;
+      document.getElementById('complete-title').textContent = 'VELVET PRISM TRAVERSED!';
+      document.getElementById('complete-stars').textContent = '★★★';
+      document.getElementById('complete-shards').textContent = '+14 Shards (14/14)';
+      document.getElementById('complete-unlock-banner').textContent = 'NEW REALM UNLOCKED! · ORCHID ECLIPSE';
+      ov.hidden = false;
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const ovRect = ov.getBoundingClientRect();
+      const padRect = window.__SURF_THE_GLOW__.controller.getStateSnapshot().layout.padSlot;
+      const controls = ['complete-title', 'btn-claim-mult', 'btn-next-dim', 'btn-replay-dim'].map((id) => {
+        const r = document.getElementById(id).getBoundingClientRect();
+        return { id, top: r.top, bottom: r.bottom, left: r.left, right: r.right };
+      });
+      const insideOverlay = controls.every(
+        (c) => c.top >= ovRect.top - 1 && c.bottom <= Math.min(vh, padRect.y + 2) && c.left >= -0.5 && c.right <= vw + 0.5,
+      );
+      return { insideOverlay, ovBottom: ovRect.bottom, padY: padRect.y };
+    });
+  };
+  await adPage.setViewportSize({ width: 390, height: 844 });
+  const portraitVictoryFit = await checkVictoryOverlayFit();
+  await adPage.setViewportSize({ width: 844, height: 390 });
+  const landscapeVictoryFit = await checkVictoryOverlayFit();
+
   const adComplianceOk =
     adCompliance.afterSkippedAd === 0 &&
     adCompliance.afterCompletedAd === 1 &&
-    adCompliance.interstitialCallsOnBoot === 0;
+    adCompliance.interstitialCallsOnBoot === 0 &&
+    portraitVictoryFit.insideOverlay &&
+    landscapeVictoryFit.insideOverlay;
   await adCtx.close();
 
   const allViewportsOk = viewportResults.every((v) => v.passed);
@@ -435,6 +488,8 @@ try {
     escDialogOk,
     adCompliance: {
       ...adCompliance,
+      portraitVictoryFit: portraitVictoryFit.insideOverlay,
+      landscapeVictoryFit: landscapeVictoryFit.insideOverlay,
       passed: adComplianceOk,
     },
     passed,

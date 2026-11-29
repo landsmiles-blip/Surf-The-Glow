@@ -201,7 +201,23 @@ export class PlatformBridgeAdapter {
   private rewardedCallback: (() => void) | null = null;
   private rewardedClosedCallback: ((rewarded: boolean) => void) | null = null;
   private rewardedGrantedThisShow = false;
+  private rewardedTimer: ReturnType<typeof setTimeout> | null = null;
   private interstitialCallback: (() => void) | null = null;
+  private interstitialTimer: ReturnType<typeof setTimeout> | null = null;
+
+  private clearRewardedTimer(): void {
+    if (this.rewardedTimer !== null) {
+      clearTimeout(this.rewardedTimer);
+      this.rewardedTimer = null;
+    }
+  }
+
+  private clearInterstitialTimer(): void {
+    if (this.interstitialTimer !== null) {
+      clearTimeout(this.interstitialTimer);
+      this.interstitialTimer = null;
+    }
+  }
 
   /** Diagnostic trace verifying the exact 7-step boot sequence in H5′ */
   readonly bootTrace: string[] = [];
@@ -298,13 +314,16 @@ export class PlatformBridgeAdapter {
     if (this.bridge?.advertisement?.on) {
       this.bridge.advertisement.on('rewarded_state_changed', (state) => {
         if (state === 'opened') {
+          this.clearRewardedTimer();
           this.setPaused(true);
         } else if (state === 'rewarded') {
+          this.clearRewardedTimer();
           this.rewardedGrantedThisShow = true;
           const cb = this.rewardedCallback;
           this.rewardedCallback = null;
           if (cb) cb();
         } else if (state === 'closed' || state === 'failed') {
+          this.clearRewardedTimer();
           this.rewardedCallback = null;
           this.setPaused(false);
           const done = this.rewardedClosedCallback;
@@ -318,8 +337,10 @@ export class PlatformBridgeAdapter {
       // Interstitial ads: pause audio/sim during ad, resume cleanly on closed/failed
       this.bridge.advertisement.on('interstitial_state_changed', (state) => {
         if (state === 'opened') {
+          this.clearInterstitialTimer();
           this.setPaused(true);
         } else if (state === 'closed' || state === 'failed') {
+          this.clearInterstitialTimer();
           this.setPaused(false);
           const cb = this.interstitialCallback;
           this.interstitialCallback = null;
@@ -424,6 +445,7 @@ export class PlatformBridgeAdapter {
   /**
    * Opt-in Rewarded Ad request (x2-x5 Portal Victory multiplier).
    * Grants reward ONLY on REWARDED_STATE_CHANGED === 'rewarded'.
+   * Includes an 1800ms open-watchdog so silent SDK failures never soft-lock the claim button.
    */
   requestRewarded(
     placement: string,
@@ -433,13 +455,23 @@ export class PlatformBridgeAdapter {
     if (!this.isRewardedSupported || !this.bridge?.advertisement?.showRewarded) {
       return false;
     }
+    this.clearRewardedTimer();
     this.rewardedGrantedThisShow = false;
     this.rewardedCallback = onRewardGranted;
     this.rewardedClosedCallback = onClosed ?? null;
+    this.rewardedTimer = setTimeout(() => {
+      this.rewardedTimer = null;
+      this.rewardedCallback = null;
+      const done = this.rewardedClosedCallback;
+      this.rewardedClosedCallback = null;
+      this.rewardedGrantedThisShow = false;
+      if (done) done(false);
+    }, 1800);
     try {
       this.bridge.advertisement.showRewarded(placement);
       return true;
     } catch {
+      this.clearRewardedTimer();
       this.rewardedCallback = null;
       this.rewardedClosedCallback = null;
       return false;
@@ -449,17 +481,26 @@ export class PlatformBridgeAdapter {
   /**
    * Delegate interstitial timing strictly to Playgama Bridge on natural transitions.
    * Never call during active gameplay or during the first 3 retries.
+   * Includes a 450ms open-watchdog so SDK cooldown throttling never soft-locks navigation.
    */
   requestInterstitial(onComplete: () => void): boolean {
     if (!this.isInterstitialSupported || !this.bridge?.advertisement?.showInterstitial) {
       onComplete();
       return false;
     }
+    this.clearInterstitialTimer();
     this.interstitialCallback = onComplete;
+    this.interstitialTimer = setTimeout(() => {
+      this.interstitialTimer = null;
+      const cb = this.interstitialCallback;
+      this.interstitialCallback = null;
+      if (cb) cb();
+    }, 450);
     try {
       this.bridge.advertisement.showInterstitial();
       return true;
     } catch {
+      this.clearInterstitialTimer();
       const cb = this.interstitialCallback;
       this.interstitialCallback = null;
       if (cb) cb();

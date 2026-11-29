@@ -222,6 +222,15 @@ const bonusRes = runNoisyBotTrial(createBonusRift(3), 99991);
 const allLevelsClearance = levelRows.every((r) => r.clearancePassed);
 const allLevelsAntiCheat = levelRows.every((r) => r.antiCheatOk);
 const allLevelsBand = levelRows.every((r) => r.bandPassed);
+const noEarlyDensitySaturation = levelRows
+  .filter((r) => r.levelNumber < TUNING.HANDCRAFTED_LEVEL_COUNT)
+  .every((r) => r.nDensity < 1.0);
+const meanVertDeltaL2ToL20 =
+  levelRows
+    .filter((r) => r.levelNumber >= 2)
+    .reduce((acc, r) => acc + r.nVertDelta, 0) /
+  Math.max(1, levelRows.length - 1);
+const swoopingVertArcsOk = meanVertDeltaL2ToL20 >= 0.15;
 
 const passed =
   contrastAllPassed &&
@@ -229,6 +238,8 @@ const passed =
   allLevelsClearance &&
   allLevelsAntiCheat &&
   allLevelsBand &&
+  noEarlyDensitySaturation &&
+  swoopingVertArcsOk &&
   proceduralPassed &&
   bonusRes.passed;
 
@@ -259,6 +270,9 @@ const report = {
     allLevelsClearance,
     allLevelsAntiCheat,
     allLevelsBand,
+    noEarlyDensitySaturation,
+    meanVertDeltaL2ToL20: Number(meanVertDeltaL2ToL20.toFixed(3)),
+    swoopingVertArcsOk,
     proceduralPassed,
   },
   sawtoothChecks,

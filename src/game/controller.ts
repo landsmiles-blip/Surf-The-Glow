@@ -37,15 +37,19 @@ export interface HudElements {
   muteBtn: HTMLButtonElement;
   pauseBtn: HTMLButtonElement;
   failCard: HTMLElement;
-  failTitle: HTMLElement;
+  failTitleSub: HTMLElement;
+  failTitleMain: HTMLElement;
   failDistance: HTMLElement;
   failNewRecord: HTMLElement;
   failPb: HTMLElement;
   failJourneyFill: HTMLElement;
   failJourneyCrown: HTMLElement;
+  failEmblemFrom: HTMLElement;
+  failEmblemTo: HTMLElement;
   completeCard: HTMLElement;
   completeTitle: HTMLElement;
   completeStars: HTMLElement;
+  completeShards: HTMLElement;
   completeUnlockBanner: HTMLElement;
   rewardedPanel: HTMLElement;
   multNeedle: HTMLElement;
@@ -53,13 +57,103 @@ export interface HudElements {
   completeNextBtn: HTMLButtonElement;
   completeReplayBtn: HTMLButtonElement;
   pauseDialog: HTMLDialogElement;
+  tabSkins: HTMLButtonElement;
+  tabRealms: HTMLButtonElement;
+  panelSkins: HTMLElement;
+  panelRealms: HTMLElement;
   resumeBtn: HTMLButtonElement;
   shopWallet: HTMLElement;
   skinShopList: HTMLElement;
   realmList: HTMLElement;
   infiniteLoopBtn: HTMLButtonElement;
+  qaUnlockBtn: HTMLButtonElement;
   handToggleBtn: HTMLButtonElement;
   exportTelemetryBtn: HTMLButtonElement;
+}
+
+function buildSkinPreviewSvg(skinId: SkinId): SVGSVGElement {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 36 36');
+  svg.setAttribute('width', '34');
+  svg.setAttribute('height', '34');
+  svg.setAttribute('aria-hidden', 'true');
+
+  const circle = (cx: number, cy: number, r: number, stroke: string, sw: number, fill = 'none') => {
+    const el = document.createElementNS(ns, 'circle');
+    el.setAttribute('cx', String(cx));
+    el.setAttribute('cy', String(cy));
+    el.setAttribute('r', String(r));
+    el.setAttribute('stroke', stroke);
+    el.setAttribute('stroke-width', String(sw));
+    el.setAttribute('fill', fill);
+    return el;
+  };
+
+  if (skinId === 'cosmic_donut') {
+    svg.appendChild(circle(18, 18, 11.5, '#FFFFFF', 5));
+    svg.appendChild(circle(18, 18, 11.5, '#FF8AD4', 3));
+    for (let i = 0; i < 6; i++) {
+      const a = (i * Math.PI) / 3;
+      const dot = circle(18 + Math.cos(a) * 11.5, 18 + Math.sin(a) * 11.5, 1.4, 'none', 0, '#FFF8D4');
+      svg.appendChild(dot);
+    }
+  } else if (skinId === 'neon_tire') {
+    svg.appendChild(circle(18, 18, 12, '#FFFFFF', 4));
+    const tread = circle(18, 18, 13, '#4EFFCE', 2);
+    tread.setAttribute('stroke-dasharray', '4 3');
+    svg.appendChild(tread);
+    for (let i = 0; i < 6; i++) {
+      const a = (i * Math.PI) / 3;
+      const l = document.createElementNS(ns, 'line');
+      l.setAttribute('x1', String(18 + Math.cos(a) * 4));
+      l.setAttribute('y1', String(18 + Math.sin(a) * 4));
+      l.setAttribute('x2', String(18 + Math.cos(a) * 10));
+      l.setAttribute('y2', String(18 + Math.sin(a) * 10));
+      l.setAttribute('stroke', '#4EFFCE');
+      l.setAttribute('stroke-width', '1.8');
+      svg.appendChild(l);
+    }
+    svg.appendChild(circle(18, 18, 3, 'none', 0, '#4EFFCE'));
+  } else if (skinId === 'prism_wheel') {
+    svg.appendChild(circle(18, 18, 12, '#FFFFFF', 3.6));
+    const pts: string[] = [];
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI) / 4;
+      const rad = i % 2 === 0 ? 10 : 5.5;
+      pts.push(`${(18 + Math.cos(a) * rad).toFixed(1)},${(18 + Math.sin(a) * rad).toFixed(1)}`);
+    }
+    const poly = document.createElementNS(ns, 'polygon');
+    poly.setAttribute('points', pts.join(' '));
+    poly.setAttribute('fill', 'rgba(255,214,110,0.32)');
+    poly.setAttribute('stroke', '#FFD66E');
+    poly.setAttribute('stroke-width', '1.8');
+    svg.appendChild(poly);
+    svg.appendChild(circle(18, 18, 2.5, 'none', 0, '#FFFFFF'));
+  } else if (skinId === 'star_halo') {
+    svg.appendChild(circle(18, 18, 11.5, '#FFFFFF', 3.5));
+    svg.appendChild(circle(18, 18, 7.5, '#FFE082', 1.8));
+    for (let i = 0; i < 4; i++) {
+      const a = (i * Math.PI) / 2;
+      svg.appendChild(circle(18 + Math.cos(a) * 15, 18 + Math.sin(a) * 15, 2, 'none', 0, '#FFE082'));
+    }
+    svg.appendChild(circle(18, 18, 2.8, 'none', 0, '#FFFFFF'));
+  } else {
+    svg.appendChild(circle(18, 18, 12, '#FFFFFF', 4));
+    for (let i = 0; i < 4; i++) {
+      const a = (i * Math.PI) / 2;
+      const l = document.createElementNS(ns, 'line');
+      l.setAttribute('x1', String(18 + Math.cos(a) * 5));
+      l.setAttribute('y1', String(18 + Math.sin(a) * 5));
+      l.setAttribute('x2', String(18 + Math.cos(a) * 10));
+      l.setAttribute('y2', String(18 + Math.sin(a) * 10));
+      l.setAttribute('stroke', '#9CEBFF');
+      l.setAttribute('stroke-width', '2');
+      svg.appendChild(l);
+    }
+    svg.appendChild(circle(18, 18, 2.8, 'none', 0, '#FFFFFF'));
+  }
+  return svg;
 }
 
 export class RiftlineController {
@@ -123,6 +217,8 @@ export class RiftlineController {
 
   private userPaused = false;
   private platformPaused = false;
+  private qaUnlockAll = false;
+  private activeMenuTab: 'skins' | 'realms' = 'realms';
 
   constructor(
     bridge: PlatformBridgeAdapter,
@@ -404,11 +500,28 @@ export class RiftlineController {
     });
 
     this.hud.shopBtn.addEventListener('click', () => {
-      this.openPauseDialog();
+      this.openPauseDialog('skins');
     });
 
     this.hud.pauseBtn.addEventListener('click', () => {
-      this.openPauseDialog();
+      this.openPauseDialog('realms');
+    });
+
+    this.hud.tabSkins.addEventListener('click', () => {
+      this.setMenuTab('skins');
+    });
+
+    this.hud.tabRealms.addEventListener('click', () => {
+      this.setMenuTab('realms');
+    });
+
+    this.hud.qaUnlockBtn.addEventListener('click', () => {
+      this.qaUnlockAll = !this.qaUnlockAll;
+      this.hud.qaUnlockBtn.setAttribute('aria-pressed', String(this.qaUnlockAll));
+      this.hud.qaUnlockBtn.textContent = this.qaUnlockAll
+        ? 'QA Preview: Unlock All Realms (On)'
+        : 'QA Preview: Unlock All Realms (Off)';
+      this.renderShopAndRealms();
     });
 
     this.hud.pauseDialog.addEventListener('close', () => {
@@ -432,8 +545,11 @@ export class RiftlineController {
     });
 
     this.hud.infiniteLoopBtn.addEventListener('click', () => {
+      const save = this.bridge.getSave();
+      const canInfinite = this.qaUnlockAll || save.highestUnlockedLevel > TUNING.HANDCRAFTED_LEVEL_COUNT;
+      if (!canInfinite) return;
       if (this.hud.pauseDialog.open) this.hud.pauseDialog.close('infinite');
-      const target = Math.max(21, this.bridge.getSave().infiniteBestLevel);
+      const target = Math.max(21, save.infiniteBestLevel);
       this.loadLevel(target, null, true, false);
     });
 
@@ -458,7 +574,7 @@ export class RiftlineController {
             d.totalShards += bonus;
           }, true);
           const totalEarned = this.runBaseShardsForReward * mult;
-          this.hud.completeStars.textContent = `${this.hud.completeStars.textContent.split('·')[0].trim()} · ×${mult} CLAIMED! +${totalEarned} Shards`;
+          this.hud.completeShards.textContent = `×${mult} CLAIMED! +${totalEarned} Shards (${this.shardsCollected}/${this.level.shards.length})`;
           this.hud.claimMultBtn.textContent = `×${mult} Multiplier Claimed!`;
           this.syncHudLabels();
           this.renderShopAndRealms();
@@ -507,7 +623,17 @@ export class RiftlineController {
     });
   }
 
-  private openPauseDialog(): void {
+  private setMenuTab(tab: 'skins' | 'realms'): void {
+    this.activeMenuTab = tab;
+    const isSkins = tab === 'skins';
+    this.hud.tabSkins.setAttribute('aria-selected', String(isSkins));
+    this.hud.tabRealms.setAttribute('aria-selected', String(!isSkins));
+    this.hud.panelSkins.hidden = !isSkins;
+    this.hud.panelRealms.hidden = isSkins;
+  }
+
+  private openPauseDialog(tab: 'skins' | 'realms' = this.activeMenuTab): void {
+    this.setMenuTab(tab);
     if (this.hud.pauseDialog.open) return;
     this.userPaused = true;
     this.audio.setPaused(true);
@@ -540,8 +666,19 @@ export class RiftlineController {
       btn.dataset.equipped = String(equipped);
       btn.disabled = !unlocked && !canBuy;
 
-      const left = document.createElement('span');
-      left.textContent = `${skin.name} · ${skin.tagline}`;
+      const preview = document.createElement('span');
+      preview.className = 'skin-preview';
+      preview.appendChild(buildSkinPreviewSvg(skin.id));
+
+      const info = document.createElement('span');
+      info.className = 'skin-info';
+      const nameEl = document.createElement('span');
+      nameEl.className = 'skin-name';
+      nameEl.textContent = skin.name;
+      const tagEl = document.createElement('span');
+      tagEl.className = 'skin-tagline';
+      tagEl.textContent = skin.tagline;
+      info.append(nameEl, tagEl);
 
       const right = document.createElement('span');
       right.className = 'skin-card-meta';
@@ -551,7 +688,7 @@ export class RiftlineController {
           ? 'EQUIP'
           : `◆ ${skin.cost}`;
 
-      btn.append(left, right);
+      btn.append(preview, info, right);
       btn.addEventListener('click', () => {
         this.handleSkinAction(skin.id);
       });
@@ -562,31 +699,49 @@ export class RiftlineController {
     for (const realm of REALMS) {
       const stars = save.levelStars[realm.levelId - 1] ?? 0;
       const isUnlocked = realm.levelId <= save.highestUnlockedLevel;
+      const canPlay = isUnlocked || this.qaUnlockAll;
       const isActive = !this.isBonusRift && this.levelNumber === realm.levelId;
 
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'realm-btn';
       btn.dataset.active = String(isActive);
-      btn.dataset.locked = String(!isUnlocked);
+      btn.dataset.locked = String(!canPlay);
+      btn.disabled = !canPlay;
       btn.title = `L${realm.levelId} · ${realm.name} (D${realm.dimensionId})`;
+
+      const swatch = document.createElement('span');
+      swatch.className = 'realm-swatch';
+      swatch.style.background = `linear-gradient(90deg, ${realm.bgBottom} 0%, ${realm.hazardRim} 100%)`;
 
       const lbl = document.createElement('span');
       lbl.textContent = `L${realm.levelId} · D${realm.dimensionId}`;
 
       const st = document.createElement('span');
       st.className = 'realm-stars';
-      st.textContent = stars > 0 ? '★'.repeat(stars) + '☆'.repeat(3 - stars) : isUnlocked ? 'OPEN' : 'PREVIEW';
+      st.textContent =
+        stars > 0
+          ? '★'.repeat(stars) + '☆'.repeat(3 - stars)
+          : isUnlocked
+            ? 'OPEN'
+            : this.qaUnlockAll
+              ? 'QA PREVIEW'
+              : '🔒';
 
-      btn.append(lbl, st);
+      btn.append(swatch, lbl, st);
       btn.addEventListener('click', () => {
+        if (!canPlay) return;
         if (this.hud.pauseDialog.open) this.hud.pauseDialog.close('realm');
         this.loadLevel(realm.levelId, null, true, false);
       });
       this.hud.realmList.appendChild(btn);
     }
 
-    this.hud.infiniteLoopBtn.textContent = `Infinite Astral Loop (Best: L${save.infiniteBestLevel} · Clears: ${save.infiniteClears})`;
+    const canInfinite = this.qaUnlockAll || save.highestUnlockedLevel > TUNING.HANDCRAFTED_LEVEL_COUNT;
+    this.hud.infiniteLoopBtn.disabled = !canInfinite;
+    this.hud.infiniteLoopBtn.textContent = canInfinite
+      ? `Infinite Astral Loop (Best: L${save.infiniteBestLevel} · Clears: ${save.infiniteClears})`
+      : 'Infinite Astral Loop (Unlock at L20) 🔒';
   }
 
   private handleSkinAction(skinId: SkinId): void {
@@ -971,11 +1126,23 @@ export class RiftlineController {
     if (!result.hitHazard && !result.enteredPortal) {
       for (let i = 0; i < this.level.hazards.length; i++) {
         const h = this.level.hazards[i];
-        if (h.x > this.traveler.x || this.traveler.x - h.x > 48) continue;
+        let hx = h.x;
+        let hy = h.y;
+        if (h.kind === 'pendulum') {
+          const dir = h.anchorTop === false ? -1 : 1;
+          hx = h.x + Math.sin(h.angle) * h.height;
+          hy = h.y + dir * Math.cos(h.angle) * h.height;
+        } else if (h.kind === 'stalactite') {
+          const dir = h.anchorTop === false ? -1 : 1;
+          hy = h.y + dir * h.height * 0.5;
+        }
+        if (hx > this.traveler.x || this.traveler.x - hx > 48) continue;
         if (this.nearMissAwarded.has(h.id)) continue;
-        const nearR = Math.max(h.width, h.height) * 0.5 + TUNING.TRAVELER_RADIUS + 26;
-        const dx = this.traveler.x - h.x;
-        const dy = this.traveler.y - h.y;
+        const bodyR =
+          h.kind === 'stalactite' ? Math.max(h.width, h.height * 0.6) * 0.5 : Math.max(h.width, h.height) * 0.5;
+        const nearR = bodyR + TUNING.TRAVELER_RADIUS + 26;
+        const dx = this.traveler.x - hx;
+        const dy = this.traveler.y - hy;
         if (dx * dx + dy * dy <= nearR * nearR) {
           this.nearMissAwarded.add(h.id);
           this.particles.spawnShockRing(this.traveler.x, this.traveler.y, 8, 34, palette.travelerRing, 1.5);
@@ -1058,7 +1225,23 @@ export class RiftlineController {
     });
 
     const palette = getDimensionPalette(this.levelNumber, this.isBonusRift);
-    this.hud.failTitle.innerHTML = `<span class="arcade-title-sub">LEVEL ${this.levelNumber} · ${palette.name.toUpperCase()}</span><span class="arcade-title-main">RIFT SEVERED!</span>`;
+    const nextNum = this.levelNumber + 1;
+    const isNextBonus = !this.isBonusRift && this.levelNumber % TUNING.BONUS_RIFT_INTERVAL === 0;
+    const nextPalette = getDimensionPalette(nextNum, isNextBonus);
+
+    this.hud.failTitleSub.textContent = `LEVEL ${this.levelNumber} · ${palette.name.toUpperCase()}`;
+    this.hud.failTitleMain.textContent = 'RIFT SEVERED!';
+    this.hud.failEmblemFrom.style.background = `linear-gradient(180deg, ${palette.bgTop} 0%, ${palette.bgBottom} 100%)`;
+    this.hud.failEmblemFrom.style.borderColor = palette.ribbonGlow;
+    this.hud.failEmblemFrom.firstElementChild!.textContent = this.isBonusRift ? '★' : `L${this.levelNumber}`;
+    this.hud.failEmblemTo.style.background = `linear-gradient(180deg, ${nextPalette.bgTop} 0%, ${nextPalette.bgBottom} 100%)`;
+    this.hud.failEmblemTo.style.borderColor = nextPalette.hazardRim;
+    this.hud.failEmblemTo.firstElementChild!.textContent = isNextBonus
+      ? '★'
+      : this.levelNumber >= TUNING.HANDCRAFTED_LEVEL_COUNT
+        ? '∞'
+        : `L${nextNum}`;
+
     this.hud.failDistance.textContent = `${Math.floor(distanceM)}m`;
     this.hud.failNewRecord.hidden = !this.newRecordThisRun;
     const bestM = this.getCurrentLevelPbM();
@@ -1123,31 +1306,33 @@ export class RiftlineController {
     const triggerBonusNext =
       !this.isBonusRift && this.levelNumber % TUNING.BONUS_RIFT_INTERVAL === 0;
     this.pendingBonusAfterLevel = triggerBonusNext ? this.levelNumber : null;
+    const showRewarded = this.bridge.isRewardedSupported;
+    const skipPrefix = showRewarded ? 'Skip Ad · ' : '';
 
     this.hud.completeTitle.textContent = this.isBonusRift
       ? 'BONUS RIFT CLEARED!'
       : `${palette.name.toUpperCase()} TRAVERSED!`;
-    this.hud.completeStars.textContent = `${'★'.repeat(stars)}${'☆'.repeat(3 - stars)}  ·  +${baseAward} Shards (${this.shardsCollected}/${this.level.shards.length})`;
+    this.hud.completeStars.textContent = `${'★'.repeat(stars)}${'☆'.repeat(3 - stars)}`;
+    this.hud.completeShards.textContent = `+${baseAward} Shards (${this.shardsCollected}/${this.level.shards.length})`;
 
     if (this.isBonusRift) {
       const nextPalette = getDimensionPalette(nextLevelNum, false);
       this.hud.completeUnlockBanner.textContent = `NEXT: LEVEL ${nextLevelNum} · ${nextPalette.name.toUpperCase()}!`;
-      this.hud.completeNextBtn.textContent = `Enter Level ${nextLevelNum}: ${nextPalette.name}`;
+      this.hud.completeNextBtn.textContent = `${skipPrefix}Enter L${nextLevelNum}: ${nextPalette.name}`;
     } else if (this.levelNumber === TUNING.HANDCRAFTED_LEVEL_COUNT) {
       this.hud.completeUnlockBanner.textContent = 'NEW REALM UNLOCKED! · INFINITE ASTRAL LOOP!';
       this.hud.completeNextBtn.textContent = triggerBonusNext
-        ? 'Enter Bonus Rift (Zero-Death Shards!)'
-        : `Enter Infinite Loop · Level ${nextLevelNum}`;
+        ? `${skipPrefix}Enter Bonus Rift`
+        : `${skipPrefix}Infinite Loop · L${nextLevelNum}`;
     } else {
       const nextPalette = getDimensionPalette(nextLevelNum, false);
       this.hud.completeUnlockBanner.textContent = `NEW REALM UNLOCKED! · ${nextPalette.name.toUpperCase()}`;
       this.hud.completeNextBtn.textContent = triggerBonusNext
-        ? 'Enter Bonus Rift (Zero-Death Shards!)'
-        : `Enter Level ${nextLevelNum}: ${nextPalette.name}`;
+        ? `${skipPrefix}Enter Bonus Rift`
+        : `${skipPrefix}Next: ${nextPalette.name}`;
     }
 
     // Opt-in Rewarded Ad Multiplier UI (only shown when Playgama Rewarded is supported)
-    const showRewarded = this.bridge.isRewardedSupported;
     this.hud.rewardedPanel.hidden = !showRewarded;
     this.hud.claimMultBtn.disabled = false;
     this.hud.completeCard.hidden = false;
@@ -1221,14 +1406,17 @@ export class RiftlineController {
   private syncHudLabels(): void {
     const palette = getDimensionPalette(this.levelNumber, this.isBonusRift);
     this.hud.dimBadge.textContent = this.isBonusRift
-      ? `Bonus Rift · ${palette.name}`
+      ? `Bonus · ${palette.name}`
       : `L${this.levelNumber} · ${palette.name}`;
-    this.hud.shardCount.textContent = `◆ ${this.bridge.getSave().totalShards} (+${this.shardsCollected})`;
+    const wallet = this.bridge.getSave().totalShards;
+    const shownShards = this.phase === 'complete' ? wallet : wallet + this.shardsCollected;
+    this.hud.shardCount.textContent = `◆ ${shownShards}`;
   }
 
   private syncHudButtons(): void {
     const muted = !this.bridge.isAudioEnabled;
-    this.hud.muteBtn.textContent = muted ? 'Sound: Off' : 'Sound: On';
+    this.hud.muteBtn.textContent = muted ? '🔇' : '🔊';
+    this.hud.muteBtn.setAttribute('aria-label', muted ? 'Sound Off' : 'Sound On');
     this.hud.muteBtn.setAttribute('aria-pressed', String(muted));
     this.hud.exportTelemetryBtn.hidden = !this.telemetry.enabled;
   }
