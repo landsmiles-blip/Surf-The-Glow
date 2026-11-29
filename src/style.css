@@ -315,14 +315,6 @@ body {
   display: none;
 }
 
-.card-kicker {
-  margin: 0;
-  font-size: 0.72rem;
-  font-weight: 800;
-  letter-spacing: 0.14em;
-  color: var(--accent-cyan);
-}
-
 .card-sub {
   margin: 2px 0 0;
   font-size: 0.86rem;
@@ -402,25 +394,10 @@ body {
 
 .complete-shards {
   margin: 0;
-  font-size: 0.9rem;
+  font-size: 1rem;
   font-weight: 800;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.04em;
   color: #e6f9ff;
-}
-
-.unlock-banner {
-  padding: 5px 14px;
-  border-radius: 999px;
-  border: 1.5px solid var(--accent-gold);
-  background: rgba(48, 34, 8, 0.85);
-  color: #fff3b8;
-  font-size: 0.76rem;
-  font-weight: 800;
-  letter-spacing: 0.08em;
-}
-
-.unlock-banner[hidden] {
-  display: none;
 }
 
 .card-actions {
@@ -466,24 +443,17 @@ body {
     padding: 12px 10px 8px;
   }
   .playfield-overlay--portal {
-    gap: 3px;
+    gap: 4px;
     justify-content: center;
   }
-  .card-kicker {
-    font-size: 10px;
-  }
   .arcade-title-portal {
-    font-size: 15px;
+    font-size: 16px;
   }
   .complete-stars {
     font-size: 16px;
   }
   .complete-shards {
-    font-size: 11px;
-  }
-  .unlock-banner {
-    padding: 3px 10px;
-    font-size: 10px;
+    font-size: 12px;
   }
   .rewarded-panel {
     gap: 4px;

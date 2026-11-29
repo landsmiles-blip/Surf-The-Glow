@@ -596,10 +596,11 @@ export function stepPhysics(
       }
     }
 
-    // Resolve velocity impulse (C1.3: restitution + upward whip-launch ONLY when impactSpeed > 60 u/s)
+    // Resolve velocity impulse (C1.3 + D017: springy bounce + smooth ski-jump throw without X-stalling)
     const vn = traveler.vx * nx + traveler.vy * ny;
     let bounced = false;
     let impactSpeed = 0;
+    const boostReady = simTimeS - traveler.lastContactTimeS >= 0.14;
     if (vn < 0) {
       impactSpeed = -vn;
       const e =
@@ -607,36 +608,62 @@ export function stepPhysics(
           ? TUNING.RIBBON_RESTITUTION
           : 0;
       bounced = e > 0;
+      const preVx = traveler.vx;
       traveler.vx -= (1 + e) * vn * nx;
       traveler.vy -= (1 + e) * vn * ny;
 
-      // D012 Upward whip-launch & ascending-ramp lip lift (strictly gated on non-ghost bounced top impacts!)
-      if (bounced && ny < -0.35) {
+      // On drivable surf slopes & quarter-pipe scoops (ny < -0.18), glide forward & up instead of bouncing backward
+      if (cruiseControl && ny < -0.18 && preVx > 60) {
+        const minKeepFrac = ny < -0.55 ? 0.82 : 0.62;
+        const minVx = Math.max(95, preVx * minKeepFrac);
+        if (traveler.vx < minVx) {
+          traveler.vx = minVx;
+        }
+      }
+
+      // D017 Throw-and-Catch launch: 140ms cooldown prevents multi-substep rocket stacking
+      if (ny < -0.35 && boostReady) {
         const segWhip = primaryHit.seg.whipVy ?? 0;
-        const whipBoost =
-          segWhip < -20
-            ? Math.min(TUNING.RIBBON_WHIP_TRANSFER_MAX, -segWhip * TUNING.RIBBON_WHIP_TRANSFER_K)
-            : 0;
-        // Ascending slope tangent (pointing up-right: ty < 0) gives crisp ramp-launch pop
         let rTx = -ny;
         let rTy = nx;
         if (rTx < 0) {
           rTx = -rTx;
           rTy = -rTy;
         }
-        const rampBoost =
-          rTy < -0.15
-            ? Math.min(TUNING.RIBBON_RAMP_LAUNCH_MAX, -rTy * 220)
-            : 0;
-        const totalLift = whipBoost + rampBoost;
-        if (totalLift > 0) {
-          traveler.vx += nx * totalLift * 0.35;
-          traveler.vy += ny * totalLift;
+        if (bounced) {
+          const whipBoost =
+            segWhip < -20
+              ? Math.min(TUNING.RIBBON_WHIP_TRANSFER_MAX, -segWhip * TUNING.RIBBON_WHIP_TRANSFER_K)
+              : 0;
+          // Intentional uphill ski-jump carve (> 20 deg) launches skyward; gentle glides bounce cleanly by e
+          const rampBoost =
+            rTy < -0.34
+              ? Math.min(TUNING.RIBBON_RAMP_LAUNCH_MAX, (-rTy - 0.34) * 340)
+              : 0;
+          const totalLift = whipBoost + rampBoost;
+          if (totalLift > 0) {
+            traveler.vx += Math.max(0, nx) * totalLift * 0.25;
+            traveler.vy += ny * totalLift;
+          }
+        } else {
+          // Rolling/scooping contact: upward snake flick throws cleanly; steep uphill curve (> 20 deg) launches
+          if (segWhip < -35) {
+            const whipBoost = Math.min(
+              TUNING.RIBBON_WHIP_TRANSFER_MAX,
+              (-segWhip - 35) * TUNING.RIBBON_WHIP_TRANSFER_K,
+            );
+            traveler.vx += Math.max(0, nx) * whipBoost * 0.25;
+            traveler.vy += ny * whipBoost;
+          }
+          if (rTy < -0.34 && traveler.vx > 180 && traveler.vy > -320) {
+            const rampKick = Math.min(130, (-rTy - 0.34) * 280);
+            traveler.vy += ny * rampKick;
+          }
         }
       }
     }
 
-    // Tangential forward assist along slope (C1.6): k * g * sin(theta), capped at FORWARD_ASSIST_CAP
+    // Tangential forward assist along slope (C1.6 + D017 downhill speed rush toward MAX_VX)
     // Forward tangent vector pointing generally in +X direction
     let tx = -ny;
     let ty = nx;
@@ -645,15 +672,17 @@ export function stepPhysics(
       ty = -ty;
     }
     const sinTheta = ty; // downhill positive (+Y is down in canvas)
+    const slopeGain = sinTheta > 0.08 ? TUNING.FORWARD_ASSIST_K * 1.45 : TUNING.FORWARD_ASSIST_K;
     const assistAccel = Math.max(
       -TUNING.FORWARD_ASSIST_CAP,
       Math.min(
         TUNING.FORWARD_ASSIST_CAP,
-        TUNING.FORWARD_ASSIST_K * TUNING.GRAVITY * sinTheta,
+        slopeGain * TUNING.GRAVITY * sinTheta,
       ),
     );
     traveler.vx += tx * assistAccel * dt;
     traveler.vy += ty * assistAccel * dt;
+    if (traveler.vx > TUNING.MAX_VX) traveler.vx = TUNING.MAX_VX;
 
     // Advance remaining fraction of substep along resolved velocity
     const remT = 1 - earliestT;

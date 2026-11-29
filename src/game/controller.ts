@@ -39,7 +39,6 @@ export interface HudElements {
   failCard: HTMLElement;
   failTitleSub: HTMLElement;
   failTitleMain: HTMLElement;
-  failDistance: HTMLElement;
   failNewRecord: HTMLElement;
   failPb: HTMLElement;
   failJourneyFill: HTMLElement;
@@ -50,7 +49,6 @@ export interface HudElements {
   completeTitle: HTMLElement;
   completeStars: HTMLElement;
   completeShards: HTMLElement;
-  completeUnlockBanner: HTMLElement;
   rewardedPanel: HTMLElement;
   multNeedle: HTMLElement;
   claimMultBtn: HTMLButtonElement;
@@ -189,6 +187,7 @@ export class RiftlineController {
   private shardsCollected = 0;
   private lastMilestoneTier: 0 | 1 | 2 | 3 = 0;
   private airborneTimeS = 0;
+  private liveAirStreak = 0;
   private nearMissAwarded: Set<string> = new Set();
   private sessionRetries = 0;
 
@@ -374,6 +373,7 @@ export class RiftlineController {
     this.shardsCollected = 0;
     this.lastMilestoneTier = 0;
     this.airborneTimeS = 0;
+    this.liveAirStreak = 0;
     this.nearMissAwarded.clear();
     this.newRecordThisRun = false;
     this.multPhase = 0;
@@ -574,8 +574,8 @@ export class RiftlineController {
             d.totalShards += bonus;
           }, true);
           const totalEarned = this.runBaseShardsForReward * mult;
-          this.hud.completeShards.textContent = `×${mult} CLAIMED! +${totalEarned} Shards (${this.shardsCollected}/${this.level.shards.length})`;
-          this.hud.claimMultBtn.textContent = `×${mult} Multiplier Claimed!`;
+          this.hud.completeShards.textContent = `◆ +${totalEarned} (×${mult})`;
+          this.hud.claimMultBtn.textContent = `×${mult} Claimed`;
           this.syncHudLabels();
           this.renderShopAndRealms();
         },
@@ -583,7 +583,7 @@ export class RiftlineController {
           if (!rewarded) {
             this.multLocked = false;
             this.hud.claimMultBtn.disabled = false;
-            this.hud.claimMultBtn.textContent = `Watch Ad · Claim ×${TUNING.REWARDED_MULTIPLIERS[this.multSlotIndex]} Shards`;
+            this.hud.claimMultBtn.textContent = `×${TUNING.REWARDED_MULTIPLIERS[this.multSlotIndex]} · Ad`;
           }
         },
       );
@@ -956,7 +956,7 @@ export class RiftlineController {
         this.multSlotIndex = slot;
         this.hud.multNeedle.style.left = `${slot * 20}%`;
         const mult = TUNING.REWARDED_MULTIPLIERS[slot] ?? 2;
-        this.hud.claimMultBtn.textContent = `Watch Ad · Claim ×${mult} Shards`;
+        this.hud.claimMultBtn.textContent = `×${mult} · Ad`;
       }
     } else {
       this.simTimeS += frameDt;
@@ -992,7 +992,7 @@ export class RiftlineController {
     this.ribbon.update(dt, this.traveler);
 
     if (this.activePointerId !== null && this.rawPadTarget && this.smoothedPadPos) {
-      const smooth = 0.42;
+      const smooth = 0.72;
       this.smoothedPadPos.x += (this.rawPadTarget.x - this.smoothedPadPos.x) * smooth;
       this.smoothedPadPos.y += (this.rawPadTarget.y - this.smoothedPadPos.y) * smooth;
       const mapped = mapPadPointerToWorld(
@@ -1003,7 +1003,7 @@ export class RiftlineController {
       );
       if (this.prevMappedWorldY !== null) {
         const instVy = (mapped.worldY - this.prevMappedWorldY) / dt;
-        this.smoothedDrawVy = this.smoothedDrawVy * 0.65 + instVy * 0.35;
+        this.smoothedDrawVy = this.smoothedDrawVy * 0.45 + instVy * 0.55;
       }
       this.prevMappedWorldY = mapped.worldY;
 
@@ -1065,14 +1065,21 @@ export class RiftlineController {
       this.traveler.vy = -Math.abs(this.traveler.vy) * 0.45 - 120;
     }
 
+    if (this.traveler.vx > TUNING.BASE_VX + 28 || this.traveler.vy < -280) {
+      this.particles.triggerBoost(0.28);
+    }
+
     this.trailTick++;
     if (this.trailTick % 3 === 0) {
       this.particles.pushTrail(this.traveler.x, this.traveler.y);
     }
 
     if (result.contact) {
-      const wasLongAirborne = this.airborneTimeS >= 0.52;
+      const wasLongAirborne = this.airborneTimeS >= 0.45;
       this.airborneTimeS = 0;
+      if (!result.contact.bounced) {
+        this.liveAirStreak = 0;
+      }
       this.ribbon.markStrokeTouched(result.contact.strokeId);
       this.telemetry.recordRideContact();
       const panNorm = ((result.contact.x - cameraX) / TUNING.WORLD_WIDTH) * 2 - 1;
@@ -1103,6 +1110,9 @@ export class RiftlineController {
       }
     } else {
       this.airborneTimeS += dt;
+      if (this.airborneTimeS >= 0.2) {
+        this.liveAirStreak = Math.min(99, Math.floor((this.airborneTimeS - 0.12) / 0.09));
+      }
     }
 
     if (!result.hitHazard && !result.enteredPortal) {
@@ -1210,8 +1220,8 @@ export class RiftlineController {
     const isNextBonus = !this.isBonusRift && this.levelNumber % TUNING.BONUS_RIFT_INTERVAL === 0;
     const nextPalette = getDimensionPalette(nextNum, isNextBonus);
 
-    this.hud.failTitleSub.textContent = `LEVEL ${this.levelNumber} · ${palette.name.toUpperCase()}`;
-    this.hud.failTitleMain.textContent = 'RIFT SEVERED!';
+    this.hud.failTitleSub.textContent = this.isBonusRift ? 'BONUS' : `LEVEL ${this.levelNumber}`;
+    this.hud.failTitleMain.textContent = `${Math.floor(distanceM)}m`;
     this.hud.failEmblemFrom.style.background = `linear-gradient(180deg, ${palette.bgTop} 0%, ${palette.bgBottom} 100%)`;
     this.hud.failEmblemFrom.style.borderColor = palette.ribbonGlow;
     this.hud.failEmblemFrom.firstElementChild!.textContent = this.isBonusRift ? '★' : `L${this.levelNumber}`;
@@ -1223,10 +1233,9 @@ export class RiftlineController {
         ? '∞'
         : `L${nextNum}`;
 
-    this.hud.failDistance.textContent = `${Math.floor(distanceM)}m`;
     this.hud.failNewRecord.hidden = !this.newRecordThisRun;
     const bestM = this.getCurrentLevelPbM();
-    this.hud.failPb.textContent = `BEST ${Math.floor(bestM)}m / ${this.level.lengthM}m`;
+    this.hud.failPb.textContent = `BEST ${Math.floor(bestM)}m`;
     const runPct = Math.max(0, Math.min(100, (distanceM / this.level.lengthM) * 100));
     const pbPct = Math.max(0, Math.min(100, (bestM / this.level.lengthM) * 100));
     this.hud.failJourneyFill.style.width = `${runPct.toFixed(1)}%`;
@@ -1282,36 +1291,16 @@ export class RiftlineController {
       nowMs,
     });
 
-    const palette = getDimensionPalette(this.levelNumber, this.isBonusRift);
-    const nextLevelNum = this.levelNumber + 1;
     const triggerBonusNext =
       !this.isBonusRift && this.levelNumber % TUNING.BONUS_RIFT_INTERVAL === 0;
     this.pendingBonusAfterLevel = triggerBonusNext ? this.levelNumber : null;
     const showRewarded = this.bridge.isRewardedSupported;
-    const skipPrefix = showRewarded ? 'Skip Ad · ' : '';
 
-    this.hud.completeTitle.textContent = this.isBonusRift
-      ? 'BONUS RIFT CLEARED!'
-      : `${palette.name.toUpperCase()} TRAVERSED!`;
+    this.hud.completeTitle.textContent = this.isBonusRift ? 'BONUS' : `LEVEL ${this.levelNumber}`;
     this.hud.completeStars.textContent = `${'★'.repeat(stars)}${'☆'.repeat(3 - stars)}`;
-    this.hud.completeShards.textContent = `+${baseAward} Shards (${this.shardsCollected}/${this.level.shards.length})`;
-
-    if (this.isBonusRift) {
-      const nextPalette = getDimensionPalette(nextLevelNum, false);
-      this.hud.completeUnlockBanner.textContent = `NEXT: LEVEL ${nextLevelNum} · ${nextPalette.name.toUpperCase()}!`;
-      this.hud.completeNextBtn.textContent = `${skipPrefix}Enter L${nextLevelNum}: ${nextPalette.name}`;
-    } else if (this.levelNumber === TUNING.HANDCRAFTED_LEVEL_COUNT) {
-      this.hud.completeUnlockBanner.textContent = 'NEW REALM UNLOCKED! · INFINITE ASTRAL LOOP!';
-      this.hud.completeNextBtn.textContent = triggerBonusNext
-        ? `${skipPrefix}Enter Bonus Rift`
-        : `${skipPrefix}Infinite Loop · L${nextLevelNum}`;
-    } else {
-      const nextPalette = getDimensionPalette(nextLevelNum, false);
-      this.hud.completeUnlockBanner.textContent = `NEW REALM UNLOCKED! · ${nextPalette.name.toUpperCase()}`;
-      this.hud.completeNextBtn.textContent = triggerBonusNext
-        ? `${skipPrefix}Enter Bonus Rift`
-        : `${skipPrefix}Next: ${nextPalette.name}`;
-    }
+    this.hud.completeShards.textContent = `◆ +${baseAward}`;
+    this.hud.completeNextBtn.textContent = triggerBonusNext ? 'Bonus' : 'Next Level';
+    this.hud.completeReplayBtn.textContent = 'Restart';
 
     // Opt-in Rewarded Ad Multiplier UI (only shown when Playgama Rewarded is supported)
     this.hud.rewardedPanel.hidden = !showRewarded;
@@ -1381,6 +1370,7 @@ export class RiftlineController {
       strokeInkRemaining: this.ribbon.getActiveStrokeRemaining(),
       retryArmed,
       newRecord: this.newRecordThisRun,
+      airStreak: this.liveAirStreak,
     });
   }
 

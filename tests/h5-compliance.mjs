@@ -399,16 +399,17 @@ try {
     };
   });
 
-  // Verify Portal Complete Overlay + Rewarded Panel fit without clipping on Portrait 390x844 & Landscape 844x390
+  // Verify Minimal Portal Complete Overlay + Rewarded Panel fit without clipping on Portrait 390x844 & Landscape 844x390
   const checkVictoryOverlayFit = async () => {
     return adPage.evaluate(() => {
       const ov = document.getElementById('overlay-complete');
       document.getElementById('overlay-fail').hidden = true;
       document.getElementById('rewarded-panel').hidden = false;
-      document.getElementById('complete-title').textContent = 'VELVET PRISM TRAVERSED!';
+      document.getElementById('complete-title').textContent = 'LEVEL 5';
       document.getElementById('complete-stars').textContent = '★★★';
-      document.getElementById('complete-shards').textContent = '+14 Shards (14/14)';
-      document.getElementById('complete-unlock-banner').textContent = 'NEW REALM UNLOCKED! · ORCHID ECLIPSE';
+      document.getElementById('complete-shards').textContent = '◆ +14';
+      const noUnlockBanner = document.getElementById('complete-unlock-banner') === null;
+      const noCardKicker = document.querySelector('#overlay-complete .card-kicker') === null;
       ov.hidden = false;
       const vw = window.innerWidth;
       const vh = window.innerHeight;
@@ -418,9 +419,12 @@ try {
         const r = document.getElementById(id).getBoundingClientRect();
         return { id, top: r.top, bottom: r.bottom, left: r.left, right: r.right };
       });
-      const insideOverlay = controls.every(
-        (c) => c.top >= ovRect.top - 1 && c.bottom <= Math.min(vh, padRect.y + 2) && c.left >= -0.5 && c.right <= vw + 0.5,
-      );
+      const insideOverlay =
+        noUnlockBanner &&
+        noCardKicker &&
+        controls.every(
+          (c) => c.top >= ovRect.top - 1 && c.bottom <= Math.min(vh, padRect.y + 2) && c.left >= -0.5 && c.right <= vw + 0.5,
+        );
       return { insideOverlay, ovBottom: ovRect.bottom, padY: padRect.y };
     });
   };

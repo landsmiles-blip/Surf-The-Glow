@@ -136,7 +136,7 @@ export class RibbonStore {
     const maxChunk = 22;
     const steps = Math.max(1, Math.ceil(dist / maxChunk));
     const chunkLen = dist / steps;
-    const clampedWhipVy = Math.max(-500, Math.min(0, drawVy));
+    const clampedWhipVy = Math.max(-680, Math.min(0, drawVy));
     const added: RibbonSegment[] = [];
     const clearThreshold =
       TUNING.TRAVELER_RADIUS + TUNING.RIBBON_RADIUS + TUNING.SPAWN_CLEAR_MARGIN;

@@ -51,7 +51,11 @@ const BOT_LAYOUT = computeLayout(390, 844, false, 2);
  * - Level-agnostic: identical reaction lag (180–260ms), OU aiming jitter, and finite pad velocity across all levels.
  * - Strictly draws inside `layout.padActive` -> `mapPadPointerToWorld()` -> `RibbonStore`.
  */
-export function runNoisyBotTrial(level: LevelDefinition, seed: number): BotTrialResult {
+export function runNoisyBotTrial(
+  level: LevelDefinition,
+  seed: number,
+  debugPrint = false,
+): BotTrialResult {
   const rand = mulberry32(seed);
   const startupLagS = 0.35 + rand() * 0.30; // 350–650ms human startup latency (D016)
   const reactionLagS = 0.18 + rand() * 0.08; // 180–260ms mid-flight reaction lag
@@ -177,9 +181,13 @@ export function runNoisyBotTrial(level: LevelDefinition, seed: number): BotTrial
       const dtCatch = catchLeadX / Math.max(120, traveler.vx);
       const predCatchBallY =
         estBallY + obs.tvy * dtCatch + 0.5 * TUNING.GRAVITY * dtCatch * dtCatch;
+      const desiredCatchSeatY =
+        predCatchBallY < obs.targetY - 20
+          ? Math.min(obs.targetY + 24, predCatchBallY + 115)
+          : predCatchBallY + 26;
       const catchWorldY = Math.max(
         TUNING.PAD_MAP_Y_MIN + 36,
-        Math.min(TUNING.PAD_MAP_Y_MAX - 8, predCatchBallY + 28),
+        Math.min(TUNING.PAD_MAP_Y_MAX - 8, desiredCatchSeatY),
       );
       const vCatch = Math.max(0, Math.min(1, (catchWorldY - TUNING.PAD_MAP_Y_MIN) / BOT_LAYOUT.mapWorldH));
       const uCatch = Math.max(0.05, Math.min(0.45, (catchLeadX - TUNING.PAD_MAP_REL_X_MIN) / BOT_LAYOUT.mapWorldW));
@@ -202,17 +210,19 @@ export function runNoisyBotTrial(level: LevelDefinition, seed: number): BotTrial
         TUNING.PAD_MAP_Y_MIN + 24,
         Math.min(TUNING.PAD_MAP_Y_MAX - 24, targetCorridorBallY),
       );
-      // Never draw overhead above the ball's head (cap ramp at 68u rise per 100u ahead -> smooth ~34 deg surf)
-      const maxRiseFloor = estBallY + 21 - 68;
+      // Smooth glide seat under desired corridor center (~24u below ball center), without diving under upcoming gate floor
+      const maxRiseFloor = estBallY + 21 - 52;
+      const catchFloorCap = Math.min(TUNING.PAD_MAP_Y_MAX, desiredBallY + 46);
+      const diveCatchY = Math.min(catchFloorCap, predAheadY + 24);
       const desiredSurfaceY =
         obs.tvy > 120
           ? Math.max(
               TUNING.PAD_MAP_Y_MIN,
-              Math.min(TUNING.PAD_MAP_Y_MAX, Math.max(predAheadY + 24, desiredBallY + 21)),
+              Math.min(TUNING.PAD_MAP_Y_MAX, Math.max(diveCatchY, desiredBallY + 24)),
             )
           : Math.max(
               TUNING.PAD_MAP_Y_MIN,
-              Math.min(TUNING.PAD_MAP_Y_MAX, Math.max(maxRiseFloor, desiredBallY + 21)),
+              Math.min(TUNING.PAD_MAP_Y_MAX, Math.max(maxRiseFloor, desiredBallY + 24)),
             );
       const maxDyStep = maxSurfSlope * TUNING.MAX_VX * TUNING.FIXED_DT;
       const prevWorldY =
@@ -231,8 +241,22 @@ export function runNoisyBotTrial(level: LevelDefinition, seed: number): BotTrial
       const targetPadX = BOT_LAYOUT.padActive.x + uDes * BOT_LAYOUT.padActive.w;
       const targetPadY = BOT_LAYOUT.padActive.y + vDes * BOT_LAYOUT.padActive.h;
 
+      const mappedPre = mapPadPointerToWorld(targetPadX, padY, traveler.x, BOT_LAYOUT);
+      const prevMapped = mapPadPointerToWorld(padX, padY, traveler.x, BOT_LAYOUT);
+      const worldDxStep = Math.max(
+        1.2,
+        mappedPre.worldX - prevMapped.worldX + traveler.vx * TUNING.FIXED_DT,
+      );
+      const slopeDyCap = Math.min(maxDyStep, worldDxStep * maxSurfSlope);
+      const clampedSurfaceY = prevWorldY + Math.max(-slopeDyCap, Math.min(slopeDyCap, dySurf));
+      const vDesClamped = Math.max(
+        0.01,
+        Math.min(0.99, (clampedSurfaceY - TUNING.PAD_MAP_Y_MIN) / BOT_LAYOUT.mapWorldH),
+      );
+      const clampedTargetPadY = BOT_LAYOUT.padActive.y + vDesClamped * BOT_LAYOUT.padActive.h;
+
       const dxPx = targetPadX - padX;
-      const dyPx = targetPadY - padY;
+      const dyPx = clampedTargetPadY - padY;
       const distPx = Math.hypot(dxPx, dyPx);
       const maxStepPx = maxPadSpeedPxS * TUNING.FIXED_DT;
       if (distPx > 0.01) {
@@ -291,6 +315,12 @@ export function runNoisyBotTrial(level: LevelDefinition, seed: number): BotTrial
         simTimeS,
       },
     );
+
+    if (debugPrint && (step % 24 === 0 || res.hitHazard || res.contact?.bounced)) {
+      console.log(
+        `t=${simTimeS.toFixed(2)} x=${traveler.x.toFixed(0)} y=${traveler.y.toFixed(0)} vy=${traveler.vy.toFixed(0)} tgt=${targetY.toFixed(0)} surf=${lastDrawWorldY.toFixed(0)} active=${strokeActive} segs=${ribbon.segments.length} hit=${res.hitHazard?.id ?? '-'} bounce=${res.contact?.bounced ?? false}`,
+      );
+    }
 
     if ((inOnboarding || level.isBonusRift) && traveler.y > TUNING.PLAYFIELD_FLOOR_Y - 12) {
       traveler.y = TUNING.PLAYFIELD_FLOOR_Y - 12;

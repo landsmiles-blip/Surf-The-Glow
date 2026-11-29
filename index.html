@@ -10,7 +10,6 @@
     <div id="splash" class="splash" aria-live="polite">
       <div class="splash-ring" aria-hidden="true"></div>
       <h1 class="splash-title">SURF THE GLOW</h1>
-      <p class="splash-sub">Igniting Luminous Currents…</p>
     </div>
 
     <main class="stage">
@@ -68,11 +67,7 @@
         </div>
 
         <div class="overlay-body">
-          <p class="fail-metric-row">
-            PASSED DISTANCE:
-            <span id="fail-distance" class="fail-distance-val">0m</span>
-          </p>
-          <p id="fail-new-record" class="record-badge" hidden>NEW RECORD</p>
+          <p id="fail-new-record" class="record-badge" hidden>NEW BEST</p>
           <p id="fail-pb" class="card-sub">BEST 0m</p>
 
           <div class="journey-widget" aria-hidden="true">
@@ -110,18 +105,16 @@
         </div>
       </section>
 
-      <!-- Full-playfield Portal Completion Celebration Overlay -->
+      <!-- Radical minimalist Portal Completion Overlay (D017) -->
       <section
         id="overlay-complete"
         class="playfield-overlay playfield-overlay--portal"
         aria-live="polite"
         hidden
       >
-        <p class="card-kicker">DIMENSIONAL PORTAL CROSSED</p>
-        <h2 id="complete-title" class="arcade-title-portal">REALM TRAVERSED!</h2>
+        <h2 id="complete-title" class="arcade-title-portal">LEVEL 1</h2>
         <p id="complete-stars" class="complete-stars">★★★</p>
-        <p id="complete-shards" class="complete-shards">+0 Shards (0/0)</p>
-        <div id="complete-unlock-banner" class="unlock-banner">NEW REALM UNLOCKED!</div>
+        <p id="complete-shards" class="complete-shards">◆ +0</p>
 
         <!-- Opt-in Rewarded Ad Multiplier Gauge (x2 - x5, strictly gated on REWARDED_STATE_CHANGED === 'rewarded') -->
         <div id="rewarded-panel" class="rewarded-panel" hidden>
@@ -134,15 +127,15 @@
             <div id="mult-needle" class="mult-needle"></div>
           </div>
           <button id="btn-claim-mult" type="button" class="reward-btn">
-            Watch Ad · Claim ×5 Shards
+            ×5 · Ad
           </button>
         </div>
 
         <div class="card-actions">
           <button id="btn-next-dim" type="button" class="primary-btn">
-            Next Realm
+            Next Level
           </button>
-          <button id="btn-replay-dim" type="button" class="secondary-btn">Replay Realm</button>
+          <button id="btn-replay-dim" type="button" class="secondary-btn">Restart</button>
         </div>
       </section>
     </main>

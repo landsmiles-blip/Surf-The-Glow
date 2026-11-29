@@ -52,6 +52,8 @@ export interface RenderState {
   strokeInkRemaining: number;
   retryArmed: boolean;
   newRecord: boolean;
+  /** Live Draw-The-Line airtime streak beside the traveler (D017) */
+  airStreak: number;
 }
 
 type StageLayout = LayoutMetrics & { stage?: Rect };
@@ -2837,6 +2839,25 @@ export class RiftlineRenderer {
     }
 
     ctx.restore();
+
+    // Minimal Draw-The-Line floating +N airtime streak counter beside the traveler (D017)
+    if (state.phase === 'playing' && state.airStreak >= 1) {
+      const tagPx = Math.max(13, Math.round(r * 0.96));
+      const tx = pos.x + r * 1.45;
+      const ty = pos.y - r * 0.9;
+      ctx.save();
+      ctx.font = `900 ${tagPx}px system-ui, -apple-system, sans-serif`;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = Math.max(2.5, tagPx * 0.22);
+      ctx.strokeStyle = 'rgba(4, 10, 20, 0.8)';
+      const tag = `+${state.airStreak}`;
+      ctx.strokeText(tag, tx, ty);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillText(tag, tx, ty);
+      ctx.restore();
+    }
   }
 
   private drawParticles(
@@ -3185,37 +3206,25 @@ export class RiftlineRenderer {
     ctx: CanvasRenderingContext2D,
     layout: LayoutMetrics,
     state: RenderState,
-    palette: RealmPalette,
+    _palette: RealmPalette,
   ): void {
     const { playfield } = layout;
     const cx = playfield.x + playfield.w * 0.5;
-    const cy = playfield.y + playfield.h * 0.24;
-    const maxW = playfield.w * 0.84;
-
-    const titlePx = Math.max(16, Math.min(34, Math.round(playfield.w * 0.082)));
-    const kickerPx = Math.max(10, Math.min(14, Math.round(playfield.w * 0.032)));
+    const cy = playfield.y + playfield.h * 0.22;
+    const maxW = playfield.w * 0.82;
+    const titlePx = Math.max(18, Math.min(34, Math.round(playfield.w * 0.085)));
 
     ctx.save();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-
-    const kickerLabel = state.isBonusRift
-      ? 'BONUS RIFT'
-      : state.levelNumber > TUNING.HANDCRAFTED_LEVEL_COUNT
-        ? `LEVEL ${state.levelNumber}`
-        : `L${state.levelNumber}`;
-    ctx.fillStyle = palette.ribbonGlow;
-    ctx.font = `700 ${kickerPx}px system-ui, -apple-system, sans-serif`;
-    ctx.fillText(kickerLabel, cx, cy - titlePx * 0.86, maxW);
-
     ctx.lineJoin = 'round';
     ctx.lineWidth = Math.max(3, titlePx * 0.16);
     ctx.strokeStyle = 'rgba(5, 14, 24, 0.72)';
     ctx.font = `900 ${titlePx}px system-ui, -apple-system, sans-serif`;
-    const nameUpper = palette.name.toUpperCase();
-    ctx.strokeText(nameUpper, cx, cy, maxW);
+    const label = state.isBonusRift ? 'BONUS' : `LEVEL ${state.levelNumber}`;
+    ctx.strokeText(label, cx, cy, maxW);
     ctx.fillStyle = '#FFFFFF';
-    ctx.fillText(nameUpper, cx, cy, maxW);
+    ctx.fillText(label, cx, cy, maxW);
     ctx.restore();
   }
 

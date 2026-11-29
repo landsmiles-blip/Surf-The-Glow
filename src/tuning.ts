@@ -68,46 +68,46 @@ export const TUNING = {
   // World & Units (C1.6, C2.1, D016)
   WORLD_WIDTH: 720,
   WORLD_HEIGHT: 1000,
-  TRAVELER_VIEWPORT_X: 200, // ~2.21s look-ahead at BASE_VX = 235
+  TRAVELER_VIEWPORT_X: 200, // ~1.82s look-ahead at BASE_VX = 285
   UNITS_PER_METER: 10, // 1m = 10u
   LEVEL_LENGTH_M: 600, // Baseline reference length (levels vary 550m–800m on Sawtooth curve)
   LEVEL_LENGTH_MIN_M: 550,
   LEVEL_LENGTH_MAX_M: 800,
   BONUS_RIFT_LENGTH_M: 450, // Zero-death tension-release shard tunnel
   BONUS_RIFT_INTERVAL: 3, // Every 3rd level (L3, L6, L9, L12, L15, L18, L21...)
-  RUNWAY_SAFE_M: 100, // Hazard-free fair launch runway (~4.5s) on every level L2+ (D016)
-  ONBOARDING_SAFE_M: 150, // Level 1 zero-death onboarding zone (0–150m)
+  RUNWAY_SAFE_M: 52, // Crisp ~1.8s action runway after first touch on L2+ (D017)
+  ONBOARDING_SAFE_M: 75, // Level 1 ~2.6s onboarding zone (0–75m)
   PORTAL_HEIGHT: 260,
   PORTAL_PULL_RADIUS: 65,
   PORTAL_WARP_DURATION_S: 0.6,
 
-  // Physics (C1 — D007 constant across all Dimensions, D016 Open-Sky + Launch Ramp)
+  // Physics (C1 — D007 constant across all Dimensions, D017 Draw-The-Line Throw-and-Catch + Speed Rush)
   FIXED_DT: 1 / 120,
   MAX_FRAME_DT: 0.05,
   TRAVELER_RADIUS: 17,
   RIBBON_RADIUS: 3.5,
-  BASE_VX: 235,
-  LAUNCH_START_VX: 155,
-  LAUNCH_RAMP_DURATION_S: 2.5, // Smooth 2.5s ramp 155 -> 235 u/s (D016)
-  MIN_VX: 150,
-  MAX_VX: 360,
-  VX_CRUISE_STIFFNESS: 2.2,
-  GRAVITY: 590,
+  BASE_VX: 285,
+  LAUNCH_START_VX: 215,
+  LAUNCH_RAMP_DURATION_S: 0.85, // Crisp 0.85s ramp 215 -> 285 u/s (zero slow crawl)
+  MIN_VX: 205,
+  MAX_VX: 430,
+  VX_CRUISE_STIFFNESS: 0.90, // Preserve downhill & surf momentum bursts
+  GRAVITY: 480, // Floaty readable air-throw parabola (D017)
   MAX_SPEED: 1400, // |v| <= 1400 u/s
-  OPEN_SKY_MAX_Y: -220, // Soft-return open-sky altitude limit above top edge (D016)
-  OPEN_SKY_RETURN_GRAVITY: 2600, // Progressive quadratic gravity pull when y < 0
-  OPEN_SKY_UPWARD_DAMP: 3.5, // Smooth upward velocity damping above y = 0
-  RIBBON_RESTITUTION: 0.30, // Crisp bounce strictly gated > 60 u/s (H2′ safe)
+  OPEN_SKY_MAX_Y: -220, // Soft-return open-sky altitude limit above top edge (D016/D017)
+  OPEN_SKY_RETURN_GRAVITY: 1450, // Buoyant progressive return pull when y < 0
+  OPEN_SKY_UPWARD_DAMP: 1.8, // Gentle upward damping above y = 0 for soaring hang-time
+  RIBBON_RESTITUTION: 0.28, // Cushioned catch (no unwanted pogo); throws come from flicks/ramps (H2′ safe)
   RESTITUTION_SPEED_THRESHOLD: 60,
-  RIBBON_WHIP_TRANSFER_K: 0.42,
-  RIBBON_WHIP_TRANSFER_MAX: 210,
-  RIBBON_RAMP_LAUNCH_MAX: 95,
-  FORWARD_ASSIST_K: 0.18,
-  FORWARD_ASSIST_CAP: 140,
-  RIBBON_MAX_AGE: 2.4, // s (C1/H2′ Class D time-fade cap)
-  RIBBON_FADE_START: 1.6, // s
+  RIBBON_WHIP_TRANSFER_K: 0.56,
+  RIBBON_WHIP_TRANSFER_MAX: 300,
+  RIBBON_RAMP_LAUNCH_MAX: 175,
+  FORWARD_ASSIST_K: 0.28,
+  FORWARD_ASSIST_CAP: 220,
+  RIBBON_MAX_AGE: 1.55, // s (nimble quick-fading snake while keeping Class D H2′ safe)
+  RIBBON_FADE_START: 0.95, // s
   RIBBON_FLASH_BEFORE_DEATH: 0.15, // 150ms warning flash before deletion
-  RIBBON_SNAKE_MAX_ARC_U: 420,
+  RIBBON_SNAKE_MAX_ARC_U: 320, // Agile responsive Draw-The-Line snake ribbon
   MIN_SEGMENT_DIST: 10, // u
   SPAWN_CLEAR_MARGIN: 2,
   PLAYFIELD_CEILING_Y: 26, // Reference upper playfield frame margin (non-lethal under D016)
