@@ -1,0 +1,335 @@
+/**
+ * H5′ — Build Size, Zero External Network, 7-Viewport + Mid-Run Resize,
+ * DPR <= 2, Boot Sequence, Esc Dialog, Accidental Retry Guard & Save v1->v2 Migration Harness.
+ */
+
+import { createServer } from 'node:http';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { dirname, extname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { launchHeadlessChromium } from './launch-browser.mjs';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const rootDir = resolve(__dirname, '..');
+const distDir = resolve(rootDir, 'dist');
+const srcDir = resolve(rootDir, 'src');
+const outDir = resolve(rootDir, 'test-results');
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+};
+
+function walkFiles(dir) {
+  const out = [];
+  for (const entry of readdirSync(dir)) {
+    const full = join(dir, entry);
+    const st = statSync(full);
+    if (st.isDirectory()) out.push(...walkFiles(full));
+    else out.push({ path: full, size: st.size });
+  }
+  return out;
+}
+
+function startStaticServer(root) {
+  return new Promise((res) => {
+    const srv = createServer((req, resp) => {
+      const cleanUrl = (req.url || '/').split('?')[0];
+      const rel = cleanUrl === '/' ? '/index.html' : cleanUrl;
+      const fullPath = join(root, rel);
+      if (existsSync(fullPath)) {
+        const mime = MIME[extname(fullPath)] || 'application/octet-stream';
+        resp.writeHead(200, { 'Content-Type': mime });
+        resp.end(readFileSync(fullPath));
+      } else {
+        resp.writeHead(404);
+        resp.end('Not found');
+      }
+    });
+    srv.listen(0, '127.0.0.1', () => {
+      const addr = srv.address();
+      res({ srv, url: `http://127.0.0.1:${addr.port}`, port: addr.port });
+    });
+  });
+}
+
+if (!existsSync(join(distDir, 'index.html'))) {
+  console.error('dist/index.html missing — run `npm run build` first.');
+  process.exit(1);
+}
+
+// 1. Static bundle budget & zero direct ytgame calls
+const distFiles = walkFiles(distDir);
+const totalDistBytes = distFiles.reduce((s, f) => s + f.size, 0);
+const maxSingleFileBytes = distFiles.reduce((m, f) => Math.max(m, f.size), 0);
+const bundleUnder5MB = totalDistBytes < 5 * 1024 * 1024;
+const singleFileUnder30MiB = maxSingleFileBytes < 30 * 1024 * 1024;
+
+const codeFiles = [...walkFiles(srcDir), ...distFiles.filter((f) => f.path.endsWith('.js'))];
+const ytgameHits = [];
+for (const f of codeFiles) {
+  const txt = readFileSync(f.path, 'utf-8');
+  if (/\bytgame\b/.test(txt)) {
+    // Allow comment mentions in bridge.ts header? Check executable code only: strip comments
+    const stripped = txt.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+    if (/\bytgame\b/.test(stripped)) {
+      ytgameHits.push(f.path);
+    }
+  }
+}
+
+const { srv, url, port } = await startStaticServer(distDir);
+const browser = await launchHeadlessChromium();
+
+try {
+  // 2. 7-Viewport Matrix + DPR<=2 + Zero External Requests + Exact 7-Step Boot
+  const viewports = [
+    { w: 360, h: 800, dpr: 3, label: '360x800 (low-end mobile, DPR 3)' },
+    { w: 390, h: 844, dpr: 3, label: '390x844 (9:16 mobile, DPR 3)' },
+    { w: 844, h: 390, dpr: 3, label: '844x390 (landscape phone, DPR 3)' },
+    { w: 720, h: 720, dpr: 2, label: '720x720 (1:1 square)' },
+    { w: 1024, h: 768, dpr: 2, label: '1024x768 (4:3 tablet)' },
+    { w: 1280, h: 720, dpr: 1, label: '1280x720 (16:9 desktop)' },
+    { w: 1920, h: 1080, dpr: 2, label: '1920x1080 (16:9 FHD)' },
+  ];
+
+  const externalRequests = [];
+  const consoleErrors = [];
+  const viewportResults = [];
+  let bootTraceVerified = false;
+  let bootTraceSample = [];
+
+  for (const vp of viewports) {
+    const context = await browser.newContext({
+      viewport: { width: vp.w, height: vp.h },
+      deviceScaleFactor: vp.dpr,
+    });
+    const page = await context.newPage();
+    page.on('request', (req) => {
+      const reqUrl = req.url();
+      if (
+        !reqUrl.startsWith(`http://127.0.0.1:${port}`) &&
+        !reqUrl.startsWith('data:') &&
+        !reqUrl.startsWith('blob:')
+      ) {
+        externalRequests.push({ viewport: vp.label, url: reqUrl });
+      }
+    });
+    page.on('pageerror', (err) => consoleErrors.push({ viewport: vp.label, error: String(err) }));
+
+    await page.goto(url, { waitUntil: 'networkidle' });
+    await page.waitForFunction(() => Boolean(window.__RIFTLINE__?.bridge?.isGameReadySent));
+
+    const snap = await page.evaluate(() => window.__RIFTLINE__.controller.getStateSnapshot());
+    if (!bootTraceVerified) {
+      bootTraceSample = snap.bootTrace;
+      const expectedPrefixes = [
+        '1:splash_painted',
+        '2:bridge_initialized',
+        '3:initial_audio_',
+        '4:save_loaded',
+        '5:world_built',
+        '6:first_playable_frame',
+        '7:game_ready_sent',
+      ];
+      bootTraceVerified =
+        snap.bootTrace.length === 7 &&
+        expectedPrefixes.every((p, idx) => snap.bootTrace[idx].startsWith(p));
+    }
+
+    const L = snap.layout;
+    const pfInBounds =
+      L.playfield.x >= -0.5 &&
+      L.playfield.y >= -0.5 &&
+      L.playfield.x + L.playfield.w <= vp.w + 0.5 &&
+      L.playfield.y + L.playfield.h <= vp.h + 0.5;
+    const padInBounds =
+      L.padActive.x >= L.padSlot.x - 0.5 &&
+      L.padActive.y >= L.padSlot.y - 0.5 &&
+      L.padActive.x + L.padActive.w <= L.padSlot.x + L.padSlot.w + 0.5 &&
+      L.padActive.y + L.padActive.h <= L.padSlot.y + L.padSlot.h + 0.5 &&
+      L.padSlot.x >= -0.5 &&
+      L.padSlot.y >= -0.5 &&
+      L.padSlot.x + L.padSlot.w <= vp.w + 0.5 &&
+      L.padSlot.y + L.padSlot.h <= vp.h + 0.5;
+
+    // Non-overlapping playfield & padSlot
+    const noOverlap =
+      L.playfield.x + L.playfield.w <= L.padSlot.x + 0.5 ||
+      L.padSlot.x + L.padSlot.w <= L.playfield.x + 0.5 ||
+      L.playfield.y + L.playfield.h <= L.padSlot.y + 0.5 ||
+      L.padSlot.y + L.padSlot.h <= L.playfield.y + 0.5;
+
+    // Director Override D011: Pad ALWAYS sits directly below playfield, full-width (~94% stage width)
+    const padDirectlyBelow = L.padSlot.y >= L.playfield.y + L.playfield.h - 1;
+    const fullWidthDeck = L.padActive.w / L.padSlot.w >= 0.9;
+    const dprCapped = L.dpr <= 2 && snap.canvasWidth <= vp.w * 2 + 1 && snap.canvasHeight <= vp.h * 2 + 1;
+    const modeOk = L.mode === 'bottom-pad' && padDirectlyBelow && fullWidthDeck;
+
+    viewportResults.push({
+      label: vp.label,
+      mode: L.mode,
+      dpr: L.dpr,
+      canvasSize: `${snap.canvasWidth}x${snap.canvasHeight}`,
+      padWidthRatio: Number((L.padActive.w / L.padSlot.w).toFixed(3)),
+      travelerDiameterPx: Number(L.travelerDiameterPx.toFixed(1)),
+      pfInBounds,
+      padInBounds,
+      noOverlap,
+      padDirectlyBelow,
+      fullWidthDeck,
+      dprCapped,
+      modeOk,
+      passed: pfInBounds && padInBounds && noOverlap && dprCapped && modeOk,
+    });
+
+    await context.close();
+  }
+
+  // 3. Mid-run live resize + Esc modal dialog + Save v1 -> v2 migration round-trip
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+  const page = await ctx.newPage();
+
+  // Seed legacy v1 save before page load to verify automatic v1 -> v2 migration
+  await page.addInitScript(() => {
+    if (!sessionStorage.getItem('seeded_v1')) {
+      localStorage.setItem(
+        'riftline_save_v2',
+        JSON.stringify({ v: 1, pb1: 312.5, pb2: 145, unlocked: 2, stars1: 2, leftHand: true }),
+      );
+      sessionStorage.setItem('seeded_v1', '1');
+    }
+  });
+
+  await page.goto(url, { waitUntil: 'networkidle' });
+  await page.waitForFunction(() => Boolean(window.__RIFTLINE__?.bridge?.isGameReadySent));
+
+  const migratedSave = await page.evaluate(() => window.__RIFTLINE__.bridge.getSave());
+  const migrationOk =
+    migratedSave.v === 2 &&
+    migratedSave.pb['1'] === 312.5 &&
+    migratedSave.pb['2'] === 145 &&
+    migratedSave.unlockedDimension === 2 &&
+    migratedSave.bestStars['1'] === 2 &&
+    migratedSave.settings.leftHandPad === true;
+
+  // Flush migrated save and reload to verify v2 persistence round-trip
+  await page.evaluate(async () => {
+    window.__RIFTLINE__.bridge.updateSave((d) => {
+      d.pb['1'] = 420.5;
+    }, true);
+    await window.__RIFTLINE__.bridge.flushSave();
+  });
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.waitForFunction(() => Boolean(window.__RIFTLINE__?.bridge?.isGameReadySent));
+  const roundTripSave = await page.evaluate(() => window.__RIFTLINE__.bridge.getSave());
+  const roundTripOk = roundTripSave.v === 2 && roundTripSave.pb['1'] === 420.5;
+
+  // Start a run by drawing in the pad, then resize across 4 viewports mid-run
+  const padCenter = await page.evaluate(() => {
+    const r = window.__RIFTLINE__.controller.getStateSnapshot().layout.padActive;
+    return { x: r.x + r.w * 0.4, y: r.y + r.h * 0.6 };
+  });
+  await page.mouse.move(padCenter.x, padCenter.y);
+  await page.mouse.down();
+  await page.mouse.move(padCenter.x + 50, padCenter.y - 30, { steps: 6 });
+  await page.mouse.up();
+  await page.waitForTimeout(350);
+
+  const beforeResize = await page.evaluate(() => window.__RIFTLINE__.controller.getStateSnapshot());
+  await page.setViewportSize({ width: 844, height: 390 });
+  await page.waitForTimeout(150);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.waitForTimeout(150);
+  await page.setViewportSize({ width: 720, height: 720 });
+  await page.waitForTimeout(150);
+  const afterResize = await page.evaluate(() => window.__RIFTLINE__.controller.getStateSnapshot());
+
+  const midRunResizeOk =
+    beforeResize.phase === 'playing' &&
+    afterResize.phase === 'playing' &&
+    afterResize.distanceM > beforeResize.distanceM &&
+    afterResize.layout.viewportW === 720 &&
+    afterResize.layout.viewportH === 720;
+
+  // Test native <dialog> Esc dismissal
+  await page.click('#btn-pause');
+  const dialogOpened = await page.evaluate(() => document.getElementById('pause-dialog').open);
+  await page.keyboard.press('Escape');
+  const dialogClosedByEsc = await page.evaluate(() => !document.getElementById('pause-dialog').open);
+  const escDialogOk = dialogOpened && dialogClosedByEsc;
+
+  await ctx.close();
+
+  const allViewportsOk = viewportResults.every((v) => v.passed);
+  const passed =
+    bundleUnder5MB &&
+    singleFileUnder30MiB &&
+    ytgameHits.length === 0 &&
+    externalRequests.length === 0 &&
+    consoleErrors.length === 0 &&
+    bootTraceVerified &&
+    allViewportsOk &&
+    migrationOk &&
+    roundTripOk &&
+    midRunResizeOk &&
+    escDialogOk;
+
+  const report = {
+    gate: "H5'",
+    bundle: {
+      totalBytes: totalDistBytes,
+      totalKiB: Number((totalDistBytes / 1024).toFixed(2)),
+      maxSingleFileBytes,
+      under5MB: bundleUnder5MB,
+      singleFileUnder30MiB,
+      fileCount: distFiles.length,
+    },
+    zeroDirectYtgame: ytgameHits.length === 0,
+    ytgameHits,
+    externalRequestsCount: externalRequests.length,
+    externalRequests,
+    consoleErrors,
+    bootTraceVerified,
+    bootTrace: bootTraceSample,
+    viewports: viewportResults,
+    midRunResize: {
+      beforeDistanceM: beforeResize.distanceM,
+      afterDistanceM: afterResize.distanceM,
+      beforePhase: beforeResize.phase,
+      afterPhase: afterResize.phase,
+      passed: midRunResizeOk,
+    },
+    saveMigration: {
+      v1ToV2Ok: migrationOk,
+      roundTripOk,
+      finalSave: roundTripSave,
+    },
+    escDialogOk,
+    passed,
+  };
+
+  mkdirSync(outDir, { recursive: true });
+  writeFileSync(resolve(outDir, 'h5-results.json'), JSON.stringify(report, null, 2));
+
+  console.log(JSON.stringify(report, null, 2));
+  if (!passed) {
+    console.error("H5' FAILED");
+    process.exit(1);
+  }
+  console.log("H5' PASSED (all 7 viewports, mid-run resize, 0 external requests, save migration)");
+} finally {
+  await browser.close();
+  srv.close();
+}

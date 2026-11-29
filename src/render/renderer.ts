@@ -1,0 +1,3151 @@
+import { getDimensionPalette, TUNING, type DimensionPalette } from '../tuning.ts';
+import type { LayoutMetrics, Rect } from '../layout/viewport.ts';
+import { worldToScreen } from '../layout/viewport.ts';
+import type {
+  Hazard,
+  PortalState,
+  ResonanceShard,
+  RibbonSegment,
+  TravelerState,
+} from '../physics/types.ts';
+import type { ParticlePool } from './particles.ts';
+
+export interface PadInkSample {
+  x: number;
+  y: number;
+  age: number;
+}
+
+export interface RenderState {
+  dimensionId: 1 | 2;
+  phase: 'ready' | 'playing' | 'warping' | 'dying' | 'dead' | 'complete';
+  simTimeS: number;
+  alpha: number; // Render interpolation alpha in [0, 1]
+  cameraX: number;
+  shakeX: number;
+  shakeY: number;
+  traveler: TravelerState;
+  segments: readonly RibbonSegment[];
+  hazards: readonly Hazard[];
+  shards: readonly ResonanceShard[];
+  portal: PortalState;
+  particles: ParticlePool;
+  padInk: readonly PadInkSample[];
+  pbDistanceM: number;
+  currentDistanceM: number;
+  shardsCollected: number;
+  totalShards: number;
+  /** Mandatory playfield cursor echo (C2.5) */
+  cursorEcho: { worldX: number; worldY: number; padX: number; padY: number; drawing: boolean } | null;
+  /** Remaining ink fraction (0..1) for the active discrete calligraphic swoop */
+  strokeInkRemaining: number;
+  retryArmed: boolean;
+  newRecord: boolean;
+}
+
+type StageLayout = LayoutMetrics & { stage?: Rect };
+
+interface SkyStar {
+  x: number;
+  y: number;
+  size: number;
+  speed: number;
+  phase: number;
+  twinkleRate: number;
+  isFourPoint: boolean;
+  tint: '#FFFFFF' | '#FFE7A3' | '#8BE4FF';
+}
+
+interface CloudWispInstance {
+  x: number;
+  yFrac: number;
+  scale: number;
+  speed: number;
+  alpha: number;
+  spriteIdx: number;
+}
+
+interface ChaikinPt {
+  x: number;
+  y: number;
+  age: number;
+}
+
+interface SpinePoint {
+  x: number;
+  y: number;
+  wx: number;
+  halfW: number;
+  glowHalfW: number;
+  mistHalfW: number;
+  arc: number;
+  age: number;
+  fade: number;
+  flash: number;
+}
+
+interface BootSprites {
+  bokehOrb: HTMLCanvasElement;
+  goldBokehOrb: HTMLCanvasElement;
+  d1CloudDeck: HTMLCanvasElement;
+  d2CloudDeck: HTMLCanvasElement;
+  d1Peaks: HTMLCanvasElement;
+  d2Peaks: HTMLCanvasElement;
+  d1Wisps: HTMLCanvasElement[];
+  d2Wisps: HTMLCanvasElement[];
+}
+
+function hexToRgbTuple(hex: string): string {
+  const clean = hex.startsWith('#') ? hex.slice(1) : hex;
+  if (clean.length !== 6) return '255, 245, 209';
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return '255, 245, 209';
+  return `${r}, ${g}, ${b}`;
+}
+
+function createOffscreenCanvas(w: number, h: number): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  return c;
+}
+
+function smoothstep(t: number): number {
+  const c = Math.max(0, Math.min(1, t));
+  return c * c * (3 - 2 * c);
+}
+
+function drawSoftGaussianPuff(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  r: number,
+  rgbTop: string,
+  rgbEdge: string,
+  peakAlpha: number,
+): void {
+  const grad = ctx.createRadialGradient(x, y - r * 0.12, r * 0.05, x, y, r);
+  grad.addColorStop(0, `rgba(${rgbTop}, ${peakAlpha.toFixed(3)})`);
+  grad.addColorStop(0.45, `rgba(${rgbTop}, ${(peakAlpha * 0.68).toFixed(3)})`);
+  grad.addColorStop(0.78, `rgba(${rgbEdge}, ${(peakAlpha * 0.24).toFixed(3)})`);
+  grad.addColorStop(1, `rgba(${rgbEdge}, 0)`);
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+export class RiftlineRenderer {
+  private readonly stars: SkyStar[] = [];
+  private readonly wisps: CloudWispInstance[] = [];
+  private readonly sprites: BootSprites | null;
+
+  // Reusable zero-GC scratch buffers for Chaikin relaxation, Catmull-Rom spine, and ribbon geometry
+  private readonly strokeOrder: number[] = [];
+  private readonly strokeBuckets = new Map<number, RibbonSegment[]>();
+  private readonly strokeArrayPool: RibbonSegment[][] = [];
+  private readonly chaikinBufA: ChaikinPt[] = [];
+  private readonly chaikinBufB: ChaikinPt[] = [];
+  private readonly spineBuf: SpinePoint[] = [];
+  private readonly leftXBuf: number[] = [];
+  private readonly leftYBuf: number[] = [];
+  private readonly rightXBuf: number[] = [];
+  private readonly rightYBuf: number[] = [];
+  private readonly glowLeftXBuf: number[] = [];
+  private readonly glowLeftYBuf: number[] = [];
+  private readonly glowRightXBuf: number[] = [];
+  private readonly glowRightYBuf: number[] = [];
+  private readonly mistLeftXBuf: number[] = [];
+  private readonly mistLeftYBuf: number[] = [];
+  private readonly mistRightXBuf: number[] = [];
+  private readonly mistRightYBuf: number[] = [];
+  private readonly tanXBuf: number[] = [];
+  private readonly tanYBuf: number[] = [];
+  private readonly rgbCache = new Map<string, string>();
+  private lastSparkledSegId = 0;
+  private lastStardustSimTime = -1;
+  private stardustCooldownS = 0;
+
+  constructor() {
+    let seed = 42069;
+    const rand = (): number => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 0xffffffff;
+    };
+
+    const starTints: readonly SkyStar['tint'][] = ['#FFFFFF', '#FFE7A3', '#8BE4FF'];
+    for (let i = 0; i < 64; i++) {
+      this.stars.push({
+        x: rand() * 1600,
+        y: (0.03 + rand() * 0.78) * TUNING.WORLD_HEIGHT,
+        size: 1.1 + rand() * 2.5,
+        speed: 0.035 + rand() * 0.14,
+        phase: rand() * Math.PI * 2,
+        twinkleRate: 1.2 + rand() * 2.4,
+        isFourPoint: i % 4 === 0,
+        tint: starTints[i % 5 === 0 ? 1 : i % 5 === 2 ? 2 : 0],
+      });
+    }
+
+    for (let i = 0; i < 6; i++) {
+      this.wisps.push({
+        x: (i * 290 + rand() * 110) % 1600,
+        yFrac: 0.15 + (i % 3) * 0.21 + rand() * 0.06,
+        scale: 0.85 + rand() * 0.55,
+        speed: 0.055 + rand() * 0.075,
+        alpha: 0.14 + rand() * 0.08, // Subtle velvety cosmic nebula wisps (<= 0.22)
+        spriteIdx: i % 3,
+      });
+    }
+
+    this.sprites = this.buildBootSprites();
+  }
+
+  private getRgbTuple(hex: string): string {
+    let cached = this.rgbCache.get(hex);
+    if (!cached) {
+      cached = hexToRgbTuple(hex);
+      this.rgbCache.set(hex, cached);
+    }
+    return cached;
+  }
+
+  private buildBootSprites(): BootSprites | null {
+    const bokehOrb = createOffscreenCanvas(64, 64);
+    const goldBokehOrb = createOffscreenCanvas(64, 64);
+    const d1CloudDeck = createOffscreenCanvas(640, 240);
+    const d2CloudDeck = createOffscreenCanvas(640, 200);
+    const d1Peaks = createOffscreenCanvas(640, 320);
+    const d2Peaks = createOffscreenCanvas(640, 340);
+    const d1Wisp0 = createOffscreenCanvas(320, 120);
+    const d1Wisp1 = createOffscreenCanvas(320, 120);
+    const d1Wisp2 = createOffscreenCanvas(320, 120);
+    const d2Wisp0 = createOffscreenCanvas(320, 120);
+    const d2Wisp1 = createOffscreenCanvas(320, 120);
+    const d2Wisp2 = createOffscreenCanvas(320, 120);
+
+    if (
+      !bokehOrb ||
+      !goldBokehOrb ||
+      !d1CloudDeck ||
+      !d2CloudDeck ||
+      !d1Peaks ||
+      !d2Peaks ||
+      !d1Wisp0 ||
+      !d1Wisp1 ||
+      !d1Wisp2 ||
+      !d2Wisp0 ||
+      !d2Wisp1 ||
+      !d2Wisp2
+    ) {
+      return null;
+    }
+
+    // 1. Pre-rendered bokeh sparkle orb sprites (white-cyan & warm gold)
+    {
+      const bctx = bokehOrb.getContext('2d')!;
+      const g = bctx.createRadialGradient(32, 32, 1, 32, 32, 30);
+      g.addColorStop(0, 'rgba(255, 255, 255, 1)');
+      g.addColorStop(0.28, 'rgba(255, 255, 255, 0.85)');
+      g.addColorStop(0.58, 'rgba(155, 232, 255, 0.34)');
+      g.addColorStop(0.85, 'rgba(82, 216, 255, 0.08)');
+      g.addColorStop(1, 'rgba(82, 216, 255, 0)');
+      bctx.fillStyle = g;
+      bctx.fillRect(0, 0, 64, 64);
+
+      const gctx = goldBokehOrb.getContext('2d')!;
+      const gg = gctx.createRadialGradient(32, 32, 1, 32, 32, 30);
+      gg.addColorStop(0, 'rgba(255, 250, 224, 1)');
+      gg.addColorStop(0.3, 'rgba(255, 228, 138, 0.78)');
+      gg.addColorStop(0.62, 'rgba(255, 214, 112, 0.28)');
+      gg.addColorStop(1, 'rgba(255, 214, 112, 0)');
+      gctx.fillStyle = gg;
+      gctx.fillRect(0, 0, 64, 64);
+    }
+
+    let s = 918273;
+    const rnd = (): number => {
+      s = (s * 1664525 + 1013904223) >>> 0;
+      return s / 0xffffffff;
+    };
+
+    // 2. Dimension 1 velvety midnight-sapphire bioluminescent nebula deck (NO washed-out white clouds!)
+    {
+      const cctx = d1CloudDeck.getContext('2d')!;
+      for (let i = 0; i < 46; i++) {
+        const cx = rnd() * 640;
+        const crest =
+          Math.sin((cx / 640) * Math.PI * 2) * 18 + Math.cos((cx / 640) * Math.PI * 4) * 12;
+        const cy = 96 + crest + rnd() * 105;
+        const r = 38 + rnd() * 58;
+        const alpha = 0.14 + rnd() * 0.18;
+        drawSoftGaussianPuff(cctx, cx, cy, r, '24, 86, 138', '10, 36, 72', alpha);
+        if (cx - r < 0) {
+          drawSoftGaussianPuff(cctx, cx + 640, cy, r, '24, 86, 138', '10, 36, 72', alpha);
+        }
+        if (cx + r > 640) {
+          drawSoftGaussianPuff(cctx, cx - 640, cy, r, '24, 86, 138', '10, 36, 72', alpha);
+        }
+      }
+      for (let i = 0; i < 28; i++) {
+        const cx = rnd() * 640;
+        const cy = 138 + rnd() * 78;
+        const r = 26 + rnd() * 40;
+        const alpha = 0.1 + rnd() * 0.14;
+        drawSoftGaussianPuff(cctx, cx, cy, r, '54, 158, 206', '18, 66, 110', alpha);
+        if (cx - r < 0) {
+          drawSoftGaussianPuff(cctx, cx + 640, cy, r, '54, 158, 206', '18, 66, 110', alpha);
+        }
+        if (cx + r > 640) {
+          drawSoftGaussianPuff(cctx, cx - 640, cy, r, '54, 158, 206', '18, 66, 110', alpha);
+        }
+      }
+      const mistFloor = cctx.createLinearGradient(0, 148, 0, 240);
+      mistFloor.addColorStop(0, 'rgba(12, 37, 61, 0)');
+      mistFloor.addColorStop(1, 'rgba(12, 42, 74, 0.56)');
+      cctx.fillStyle = mistFloor;
+      cctx.fillRect(0, 148, 640, 92);
+    }
+
+    // 3. Dimension 2 velvety cosmic amethyst-plum nebula deck (seamless 640px wrap)
+    {
+      const cctx = d2CloudDeck.getContext('2d')!;
+      for (let i = 0; i < 44; i++) {
+        const cx = rnd() * 640;
+        const cy = 96 + rnd() * 88;
+        const r = 34 + rnd() * 52;
+        const alpha = 0.14 + rnd() * 0.18;
+        drawSoftGaussianPuff(cctx, cx, cy, r, '92, 44, 154', '34, 16, 68', alpha);
+        if (cx - r < 0) {
+          drawSoftGaussianPuff(cctx, cx + 640, cy, r, '92, 44, 154', '34, 16, 68', alpha);
+        }
+        if (cx + r > 640) {
+          drawSoftGaussianPuff(cctx, cx - 640, cy, r, '92, 44, 154', '34, 16, 68', alpha);
+        }
+      }
+      const mistFloor = cctx.createLinearGradient(0, 128, 0, 200);
+      mistFloor.addColorStop(0, 'rgba(35, 17, 68, 0)');
+      mistFloor.addColorStop(1, 'rgba(42, 18, 82, 0.52)');
+      cctx.fillStyle = mistFloor;
+      cctx.fillRect(0, 128, 640, 72);
+    }
+
+    // 4. Deep velvety bioluminescent nebula wisp sprites (3 silhouettes x 2 Dimensions)
+    const wispSpecs: Array<Array<[number, number, number]>> = [
+      [
+        [82, 64, 34],
+        [132, 52, 42],
+        [184, 58, 36],
+        [232, 68, 28],
+        [156, 66, 38],
+      ],
+      [
+        [76, 66, 30],
+        [124, 54, 38],
+        [174, 48, 42],
+        [222, 60, 32],
+        [148, 68, 34],
+      ],
+      [
+        [72, 64, 28],
+        [116, 58, 34],
+        [164, 50, 38],
+        [212, 56, 34],
+        [248, 66, 24],
+      ],
+    ];
+    const d1Wisps = [d1Wisp0, d1Wisp1, d1Wisp2];
+    d1Wisps.forEach((canvas, idx) => {
+      const wctx = canvas.getContext('2d')!;
+      const puffs = wispSpecs[idx];
+      for (const [px, py, pr] of puffs) {
+        drawSoftGaussianPuff(wctx, px, py + 6, pr * 1.15, '16, 58, 102', '6, 24, 54', 0.34);
+      }
+      for (const [px, py, pr] of puffs) {
+        drawSoftGaussianPuff(wctx, px, py - 2, pr, '52, 174, 224', '20, 88, 138', 0.28);
+      }
+    });
+
+    const d2Wisps = [d2Wisp0, d2Wisp1, d2Wisp2];
+    d2Wisps.forEach((canvas, idx) => {
+      const wctx = canvas.getContext('2d')!;
+      const puffs = wispSpecs[idx];
+      for (const [px, py, pr] of puffs) {
+        drawSoftGaussianPuff(wctx, px, py + 6, pr * 1.15, '54, 22, 98', '20, 8, 44', 0.34);
+      }
+      for (const [px, py, pr] of puffs) {
+        drawSoftGaussianPuff(wctx, px, py - 2, pr, '166, 98, 230', '84, 38, 146', 0.26);
+      }
+    });
+
+    // 5. Soft-focus deep-silhouette astral peaks (D1 midnight sapphire & D2 cosmic plum)
+    this.bakeSoftPeaks(
+      d1Peaks.getContext('2d')!,
+      640,
+      320,
+      [
+        [0, 320, 145, 72, 310, 320],
+        [210, 320, 365, 48, 535, 320],
+        [430, 320, 565, 92, 640, 260],
+      ],
+      '#061528',
+      '#0B223B',
+      'rgba(82, 216, 255, 0.10)',
+    );
+    this.bakeSoftPeaks(
+      d2Peaks.getContext('2d')!,
+      640,
+      340,
+      [
+        [0, 340, 130, 56, 290, 340],
+        [185, 340, 355, 34, 520, 340],
+        [420, 340, 575, 78, 640, 245],
+      ],
+      '#100722',
+      '#1D0E3A',
+      'rgba(230, 168, 255, 0.09)',
+    );
+
+    return {
+      bokehOrb,
+      goldBokehOrb,
+      d1CloudDeck,
+      d2CloudDeck,
+      d1Peaks,
+      d2Peaks,
+      d1Wisps,
+      d2Wisps,
+    };
+  }
+
+  private bakeSoftPeaks(
+    pctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    peaks: Array<[number, number, number, number, number, number]>,
+    topColor: string,
+    botColor: string,
+    _rimMist: string,
+  ): void {
+    const grad = pctx.createLinearGradient(0, 34, 0, h);
+    grad.addColorStop(0, topColor);
+    grad.addColorStop(0.72, botColor);
+    grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+
+    // Smooth rounded atmospheric mountain ridges (zero hard wireframe triangles)
+    for (const [x0, y0, px, py, x1, y1] of peaks) {
+      for (const offset of [0, -w, w]) {
+        const ax = x0 + offset;
+        const tipX = px + offset;
+        const bx = x1 + offset;
+        const shoulderL = ax + (tipX - ax) * 0.72;
+        const shoulderLY = y0 + (py - y0) * 0.78;
+        const shoulderR = tipX + (bx - tipX) * 0.28;
+        const shoulderRY = py + (y1 - py) * 0.22;
+
+        pctx.save();
+        pctx.globalAlpha = 0.62;
+        pctx.fillStyle = grad;
+        pctx.beginPath();
+        pctx.moveTo(ax, y0);
+        pctx.quadraticCurveTo(ax + (tipX - ax) * 0.45, y0 - (y0 - py) * 0.35, shoulderL, shoulderLY);
+        pctx.quadraticCurveTo(tipX, py, shoulderR, shoulderRY);
+        pctx.quadraticCurveTo(tipX + (bx - tipX) * 0.65, y1 - (y1 - py) * 0.32, bx, y1);
+        pctx.lineTo(bx, h);
+        pctx.lineTo(ax, h);
+        pctx.closePath();
+        pctx.fill();
+        pctx.restore();
+      }
+    }
+  }
+
+  render(
+    ctx: CanvasRenderingContext2D,
+    layout: LayoutMetrics,
+    state: RenderState,
+  ): void {
+    const palette = getDimensionPalette(state.dimensionId);
+    const { viewportW, viewportH, playfield, worldScale } = layout;
+    const stageRect = this.getStageRect(layout);
+
+    // 1. Ambient Outer Backdrop & Atmospheric Desktop Pillarboxes
+    this.drawAmbientBackdrop(ctx, viewportW, viewportH, stageRect, state, palette);
+
+    // 2. Clipped Playfield (constant 720u x 1000u visible world)
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(playfield.x, playfield.y, playfield.w, playfield.h);
+    ctx.clip();
+
+    this.drawSkyAndParallax(ctx, layout, state, palette);
+
+    // Camera shake inside playfield world space
+    ctx.save();
+    ctx.translate(state.shakeX * worldScale, state.shakeY * worldScale);
+
+    this.drawMilestoneLines(ctx, layout, state);
+
+    if (state.dimensionId === 1 && state.currentDistanceM < TUNING.ONBOARDING_SAFE_M) {
+      this.drawOnboardingWorldHint(ctx, layout, state);
+    }
+
+    this.drawPlayfieldBounds(ctx, layout, palette.ribbonGlow);
+    this.drawPortal(ctx, layout, state, palette);
+    this.drawShards(ctx, layout, state, palette);
+
+    // Calligraphic Tapered Light Ribbon (raw physics segments rendered via Catmull-Rom)
+    this.drawRibbons(ctx, layout, state, palette);
+
+    // All 5 sculpted high-contrast hazards
+    this.drawHazards(ctx, layout, state, palette);
+
+    // Velocity-reactive wake + Hollow Luminous Astral Ring
+    if (state.phase !== 'dead') {
+      this.drawTravelerTrail(ctx, layout, state, palette);
+      this.drawTraveler(ctx, layout, state, palette);
+    }
+
+    // World-space particles, shock rings, and crisp +1 score popups
+    this.drawParticles(ctx, layout, state);
+    this.drawFloatingTexts(ctx, layout, state);
+
+    // Mandatory playfield cursor echo (C2.5)
+    if (state.cursorEcho && (state.phase === 'playing' || state.phase === 'ready')) {
+      this.drawCursorEcho(ctx, layout, state, palette);
+    }
+
+    ctx.restore(); // end camera shake
+
+    // Right-edge dynamic scaling warning chevrons (exact hazard Y)
+    this.drawTelegraphs(ctx, layout, state, palette);
+
+    // Ready state atmospheric Dimension Title floating cleanly in upper open sky
+    if (state.phase === 'ready') {
+      this.drawReadySkyTitle(ctx, layout, state, palette);
+    }
+
+    // Portal warp luminous bloom
+    if (state.phase === 'warping' && state.portal.warpProgress > 0) {
+      const p = state.portal.warpProgress;
+      ctx.fillStyle = `rgba(245, 252, 255, ${(Math.sin(p * Math.PI) * 0.78).toFixed(3)})`;
+      ctx.fillRect(playfield.x, playfield.y, playfield.w, playfield.h);
+    }
+
+    // Bottom-Horizon Progress Bar (0m - 600m + Location Teardrop Pin + Golden PB Crown)
+    this.drawProgressBar(ctx, layout, state, palette);
+
+    ctx.restore(); // end playfield clip
+
+    // Subtle luminous playfield frame sides (bottom edge has dimensional horizon strip)
+    ctx.save();
+    ctx.strokeStyle = palette.ribbonGlow;
+    ctx.globalAlpha = 0.28;
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(playfield.x + 0.75, playfield.y + 0.75, playfield.w - 1.5, playfield.h - 1.5);
+    ctx.restore();
+
+    // 3. Full-Width Bottom Pad + Bold Dimensional Horizon Bar
+    this.drawPad(ctx, layout, stageRect, state, palette);
+
+    // 4. Screen-space celebratory confetti (rendered above stage on fail/complete)
+    this.drawScreenConfetti(ctx, stageRect, state);
+  }
+
+  private getStageRect(layout: LayoutMetrics): Rect {
+    const maybe = (layout as StageLayout).stage;
+    if (maybe) return maybe;
+    const minX = Math.min(layout.playfield.x, layout.padSlot.x);
+    const minY = Math.min(layout.playfield.y, layout.padSlot.y);
+    const maxX = Math.max(
+      layout.playfield.x + layout.playfield.w,
+      layout.padSlot.x + layout.padSlot.w,
+    );
+    const maxY = Math.max(
+      layout.playfield.y + layout.playfield.h,
+      layout.padSlot.y + layout.padSlot.h,
+    );
+    return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
+  }
+
+  private drawAmbientBackdrop(
+    ctx: CanvasRenderingContext2D,
+    viewportW: number,
+    viewportH: number,
+    stageRect: Rect,
+    state: RenderState,
+    palette: DimensionPalette,
+  ): void {
+    const outerGrad = ctx.createLinearGradient(0, 0, 0, viewportH);
+    outerGrad.addColorStop(0, palette.ambientOuter);
+    outerGrad.addColorStop(0.45, palette.bgTop);
+    outerGrad.addColorStop(1, palette.bgBottom);
+    ctx.fillStyle = outerGrad;
+    ctx.fillRect(0, 0, viewportW, viewportH);
+
+    // Twinkling stars in outer desktop pillarboxes
+    if (viewportW > stageRect.w + 24) {
+      this.drawStarSet(
+        ctx,
+        { x: 0, y: 0, w: viewportW, h: viewportH * 0.82 },
+        state.cameraX * 0.35,
+        state.simTimeS,
+        0.58,
+      );
+
+      // Subtle deep-silhouette astral peaks & dark nebula mist in desktop pillarboxes
+      if (this.sprites) {
+        const peakSprite = state.dimensionId === 1 ? this.sprites.d1Peaks : this.sprites.d2Peaks;
+        const deckSprite =
+          state.dimensionId === 1 ? this.sprites.d1CloudDeck : this.sprites.d2CloudDeck;
+        ctx.save();
+        ctx.globalAlpha = 0.24;
+        const tileW = peakSprite.width;
+        const peakY = stageRect.y + stageRect.h * 0.72 - peakSprite.height * 0.85;
+        const shift = ((state.cameraX * 0.04) % tileW + tileW) % tileW;
+        for (let sx = -shift; sx < viewportW; sx += tileW) {
+          ctx.drawImage(peakSprite, sx, peakY);
+        }
+        ctx.globalAlpha = 0.14;
+        const deckY = stageRect.y + stageRect.h * 0.72 - deckSprite.height * 0.75;
+        const dShift = ((state.cameraX * 0.08) % deckSprite.width + deckSprite.width) % deckSprite.width;
+        for (let sx = -dShift; sx < viewportW; sx += deckSprite.width) {
+          ctx.drawImage(deckSprite, sx, deckY);
+        }
+        ctx.restore();
+      }
+
+      // Subtle vertical stage rim lines separating active arcade cabinet from pillarboxes
+      const edgeGrad = ctx.createLinearGradient(0, stageRect.y, 0, stageRect.y + stageRect.h);
+      edgeGrad.addColorStop(0, 'rgba(255, 255, 255, 0.06)');
+      edgeGrad.addColorStop(0.68, palette.ribbonGlow);
+      edgeGrad.addColorStop(1, 'rgba(255, 255, 255, 0.12)');
+      ctx.save();
+      ctx.strokeStyle = edgeGrad;
+      ctx.globalAlpha = 0.24;
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(stageRect.x - 1, stageRect.y, stageRect.w + 2, stageRect.h);
+      ctx.restore();
+    }
+  }
+
+  private drawSkyAndParallax(
+    ctx: CanvasRenderingContext2D,
+    layout: LayoutMetrics,
+    state: RenderState,
+    palette: DimensionPalette,
+  ): void {
+    const { playfield, worldScale } = layout;
+
+    // 1. Deep velvety midnight cosmic gradient (Image 1 mood, high contrast!)
+    const skyGrad = ctx.createLinearGradient(
+      playfield.x,
+      playfield.y,
+      playfield.x,
+      playfield.y + playfield.h,
+    );
+    if (state.dimensionId === 1) {
+      skyGrad.addColorStop(0, palette.bgTop); // #040C1A
+      skyGrad.addColorStop(0.42, '#07172C');
+      skyGrad.addColorStop(0.76, '#0A1E36');
+      skyGrad.addColorStop(1, palette.bgBottom); // #0C253D
+    } else {
+      skyGrad.addColorStop(0, palette.bgTop); // #0C061C
+      skyGrad.addColorStop(0.42, '#13092A');
+      skyGrad.addColorStop(0.76, '#1B0D38');
+      skyGrad.addColorStop(1, palette.bgBottom); // #231144
+    }
+    ctx.fillStyle = skyGrad;
+    ctx.fillRect(playfield.x, playfield.y, playfield.w, playfield.h);
+
+    // 2. Twinkling celestial gold/cyan/ivory starfield
+    this.drawStarSet(ctx, playfield, state.cameraX, state.simTimeS, 0.92);
+
+    // 3. Soft mystical bioluminescent aurora current in upper cosmos
+    ctx.save();
+    const baseAuroraY = playfield.y + playfield.h * 0.22;
+    const auroraGrad = ctx.createLinearGradient(
+      playfield.x,
+      baseAuroraY - 36 * worldScale,
+      playfield.x,
+      baseAuroraY + 130 * worldScale,
+    );
+    auroraGrad.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    auroraGrad.addColorStop(0.35, palette.ribbonGlow);
+    auroraGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.globalAlpha = state.dimensionId === 1 ? 0.08 : 0.08;
+    ctx.fillStyle = auroraGrad;
+    ctx.beginPath();
+    ctx.moveTo(playfield.x, baseAuroraY);
+    for (let i = 0; i <= 16; i++) {
+      const frac = i / 16;
+      const sx = playfield.x + frac * playfield.w;
+      const wave =
+        Math.sin(frac * 4.5 + state.simTimeS * 0.42 - state.cameraX * 0.0004) *
+        26 *
+        worldScale;
+      ctx.lineTo(sx, baseAuroraY + wave);
+    }
+    ctx.lineTo(playfield.x + playfield.w, baseAuroraY + 138 * worldScale);
+    ctx.lineTo(playfield.x, baseAuroraY + 138 * worldScale);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    // 4. Deep silhouette astral peaks & subtle swirling nebula wisps (alpha <= 0.24)
+    if (this.sprites) {
+      const peakSprite = state.dimensionId === 1 ? this.sprites.d1Peaks : this.sprites.d2Peaks;
+      const peakScale = Math.max(0.55, playfield.w / 420);
+      const peakW = peakSprite.width * peakScale;
+      const peakH = peakSprite.height * peakScale;
+      const peakY = playfield.y + playfield.h - peakH * 0.92;
+      const peakShift = ((state.cameraX * 0.065 * worldScale) % peakW + peakW) % peakW;
+
+      ctx.save();
+      ctx.globalAlpha = state.dimensionId === 1 ? 0.56 : 0.62;
+      for (let sx = playfield.x - peakShift; sx < playfield.x + playfield.w; sx += peakW) {
+        ctx.drawImage(peakSprite, sx, peakY, peakW, peakH);
+      }
+
+      // Subtle deep sapphire/amethyst nebula wisps (alpha <= 0.22, zero bright washout!)
+      const wisps = state.dimensionId === 1 ? this.sprites.d1Wisps : this.sprites.d2Wisps;
+      const wrapSpan = playfield.w + 340 * worldScale;
+      for (const w of this.wisps) {
+        const sprite = wisps[w.spriteIdx];
+        const sw = sprite.width * w.scale * worldScale * 0.86;
+        const sh = sprite.height * w.scale * worldScale * 0.86;
+        const rawX =
+          ((w.x * worldScale - state.cameraX * w.speed * worldScale) % wrapSpan + wrapSpan) %
+          wrapSpan;
+        const sx = playfield.x + rawX - 180 * worldScale;
+        const sy = playfield.y + playfield.h * w.yFrac;
+        ctx.globalAlpha = Math.min(0.22, w.alpha);
+        ctx.drawImage(sprite, sx, sy, sw, sh);
+      }
+
+      // Subtle deep bioluminescent lower cosmic mist bank (alpha <= 0.24)
+      const deck = state.dimensionId === 1 ? this.sprites.d1CloudDeck : this.sprites.d2CloudDeck;
+      const deckScale = Math.max(0.55, playfield.w / 400);
+      const deckW = deck.width * deckScale;
+      const deckH = deck.height * deckScale;
+      const deckY = playfield.y + playfield.h - deckH * 0.88;
+      const deckShift = ((state.cameraX * 0.13 * worldScale) % deckW + deckW) % deckW;
+      ctx.globalAlpha = 0.24;
+      for (let sx = playfield.x - deckShift; sx < playfield.x + playfield.w; sx += deckW) {
+        ctx.drawImage(deck, sx, deckY, deckW, deckH);
+      }
+      ctx.restore();
+    }
+
+    // Gentle deep midnight vignette at horizon edge so progress bar stays ultra-crisp
+    const mistH = playfield.h * 0.12;
+    const mistGrad = ctx.createLinearGradient(
+      0,
+      playfield.y + playfield.h - mistH,
+      0,
+      playfield.y + playfield.h,
+    );
+    mistGrad.addColorStop(0, 'rgba(4, 10, 22, 0)');
+    mistGrad.addColorStop(
+      1,
+      state.dimensionId === 1 ? 'rgba(6, 18, 34, 0.36)' : 'rgba(14, 6, 30, 0.38)',
+    );
+    ctx.fillStyle = mistGrad;
+    ctx.fillRect(playfield.x, playfield.y + playfield.h - mistH, playfield.w, mistH);
+  }
+
+  private drawStarSet(
+    ctx: CanvasRenderingContext2D,
+    bounds: Rect,
+    cameraX: number,
+    simTimeS: number,
+    alphaScale: number,
+  ): void {
+    ctx.save();
+    for (const st of this.stars) {
+      const wx = ((st.x - cameraX * st.speed) % 1600 + 1600) % 1600;
+      const sx = bounds.x + (wx / 1600) * bounds.w;
+      const sy = bounds.y + (st.y / TUNING.WORLD_HEIGHT) * bounds.h;
+      const twinkle = 0.25 + 0.75 * (0.5 + 0.5 * Math.sin(simTimeS * st.twinkleRate + st.phase));
+      ctx.globalAlpha = twinkle * alphaScale;
+      ctx.fillStyle = st.tint;
+      if (st.isFourPoint) {
+        const r = st.size * (1.28 + twinkle * 0.72);
+        const c = r * 0.2;
+        ctx.beginPath();
+        ctx.moveTo(sx, sy - r);
+        ctx.quadraticCurveTo(sx + c, sy - c, sx + r, sy);
+        ctx.quadraticCurveTo(sx + c, sy + c, sx, sy + r);
+        ctx.quadraticCurveTo(sx - c, sy + c, sx - r, sy);
+        ctx.quadraticCurveTo(sx - c, sy - c, sx, sy - r);
+        ctx.closePath();
+        ctx.fill();
+      } else {
+        ctx.beginPath();
+        ctx.arc(sx, sy, st.size * 0.52, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
+  private drawMilestoneLines(
+    ctx: CanvasRenderingContext2D,
+    layout: LayoutMetrics,
+    state: RenderState,
+  ): void {
+    const startM = Math.max(
+      100,
+      Math.floor(state.cameraX / TUNING.UNITS_PER_METER / 100) * 100,
+    );
+    const endM = Math.min(
+      TUNING.LEVEL_LENGTH_M - 100,
+      Math.ceil((state.cameraX + TUNING.WORLD_WIDTH) / TUNING.UNITS_PER_METER / 100) * 100,
+    );
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([6, 10]);
+    for (let m = startM; m <= endM; m += 100) {
+      const sx =
+        layout.playfield.x + (m * TUNING.UNITS_PER_METER - state.cameraX) * layout.worldScale;
+      ctx.beginPath();
+      ctx.moveTo(sx, layout.playfield.y + 30);
+      ctx.lineTo(sx, layout.playfield.y + layout.playfield.h - 34);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  private drawPlayfieldBounds(
+    ctx: CanvasRenderingContext2D,
+    layout: LayoutMetrics,
+    glow: string,
+  ): void {
+    const topY = layout.playfield.y + TUNING.PLAYFIELD_CEILING_Y * layout.worldScale;
+    const botY = layout.playfield.y + TUNING.PLAYFIELD_FLOOR_Y * layout.worldScale;
+    ctx.save();
+    ctx.strokeStyle = glow;
+    ctx.globalAlpha = 0.22;
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.moveTo(layout.playfield.x, topY);
+    ctx.lineTo(layout.playfield.x + layout.playfield.w, topY);
+    ctx.moveTo(layout.playfield.x, botY);
+    ctx.lineTo(layout.playfield.x + layout.playfield.w, botY);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawOnboardingWorldHint(
+    ctx: CanvasRenderingContext2D,
+    layout: LayoutMetrics,
+    state: RenderState,
+  ): void {
+    const baseWX = Math.max(220, state.traveler.x + 110);
+    if (baseWX > 1420) return;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(245, 250, 255, 0.24)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([8, 8]);
+    ctx.beginPath();
+    const p1 = worldToScreen(baseWX, 620, state.cameraX, layout);
+    const p2 = worldToScreen(baseWX + 240, 500, state.cameraX, layout);
+    ctx.moveTo(p1.x, p1.y);
+    ctx.lineTo(p2.x, p2.y);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private ensureChaikinPt(buf: ChaikinPt[], idx: number): ChaikinPt {
+    let pt = buf[idx];
+    if (!pt) {
+      pt = { x: 0, y: 0, age: 0 };
+      buf[idx] = pt;
+    }
+    return pt;
+  }
+
+  private ensureSpinePt(buf: SpinePoint[], idx: number): SpinePoint {
+    let pt = buf[idx];
+    if (!pt) {
+      pt = {
+        x: 0,
+        y: 0,
+        wx: 0,
+        halfW: 1,
+        glowHalfW: 1,
+        mistHalfW: 2,
+        arc: 0,
+        age: 0,
+        fade: 1,
+        flash: 1,
+      };
+      buf[idx] = pt;
+    }
+    return pt;
+  }
+
+  /**
+   * Single open-curve Chaikin corner-cutting relaxation pass with pinned endpoints.
+   * Turns jagged player hand bends into fluid Image-2 S-curves (render-only).
+   */
+  private chaikinRelaxPass(
+    src: readonly ChaikinPt[],
+    srcLen: number,
+    dst: ChaikinPt[],
+  ): number {
+    if (srcLen < 3) {
+      for (let i = 0; i < srcLen; i++) {
+        const d = this.ensureChaikinPt(dst, i);
+        d.x = src[i].x;
+        d.y = src[i].y;
+        d.age = src[i].age;
+      }
+      return srcLen;
+    }
+
+    let out = 0;
+    // Pin start endpoint
+    {
+      const d = this.ensureChaikinPt(dst, out++);
+      d.x = src[0].x;
+      d.y = src[0].y;
+      d.age = src[0].age;
+    }
+    // First leg: 0.25*P0 + 0.75*P1
+    {
+      const d = this.ensureChaikinPt(dst, out++);
+      d.x = src[0].x * 0.25 + src[1].x * 0.75;
+      d.y = src[0].y * 0.25 + src[1].y * 0.75;
+      d.age = src[0].age * 0.25 + src[1].age * 0.75;
+    }
+    // Interior edges: Q_i (0.75/0.25) and R_i (0.25/0.75)
+    for (let i = 1; i < srcLen - 2; i++) {
+      const a = src[i];
+      const b = src[i + 1];
+      const q = this.ensureChaikinPt(dst, out++);
+      q.x = a.x * 0.75 + b.x * 0.25;
+      q.y = a.y * 0.75 + b.y * 0.25;
+      q.age = a.age * 0.75 + b.age * 0.25;
+
+      const r = this.ensureChaikinPt(dst, out++);
+      r.x = a.x * 0.25 + b.x * 0.75;
+      r.y = a.y * 0.25 + b.y * 0.75;
+      r.age = a.age * 0.25 + b.age * 0.75;
+    }
+    // Last leg: 0.75*P_{L-2} + 0.25*P_{L-1}
+    {
+      const a = src[srcLen - 2];
+      const b = src[srcLen - 1];
+      const d = this.ensureChaikinPt(dst, out++);
+      d.x = a.x * 0.75 + b.x * 0.25;
+      d.y = a.y * 0.75 + b.y * 0.25;
+      d.age = a.age * 0.75 + b.age * 0.25;
+    }
+    // Pin end endpoint
+    {
+      const last = src[srcLen - 1];
+      const d = this.ensureChaikinPt(dst, out++);
+      d.x = last.x;
+      d.y = last.y;
+      d.age = last.age;
+    }
+    return out;
+  }
+
+  /**
+   * Calligraphic "Sea-Eel" Bioluminescent Ribbon (render-only, Image 1-4 + A1):
+   * 1. 2-pass Chaikin corner-cutting relaxation before Catmull-Rom sampling -> zero sharp kinks.
+   * 2. Double-pointed sea-eel taper: 0.18x tail -> 1.35x glow / 1.0x physics core -> 0.22x head.
+   * 3. 3-layer river look: 2.8x mist swirl halo + 1.35x warm golden-cream body + 1.0x luminous core.
+   * 4. Golden/cyan stardust shedding & spine micro-stardust.
+   */
+  private drawRibbons(
+    ctx: CanvasRenderingContext2D,
+    layout: LayoutMetrics,
+    state: RenderState,
+    palette: DimensionPalette,
+  ): void {
+    if (state.simTimeS < this.lastStardustSimTime) {
+      this.lastSparkledSegId = 0;
+      this.lastStardustSimTime = state.simTimeS;
+      this.stardustCooldownS = 0;
+    }
+
+    if (state.segments.length === 0) {
+      if (state.simTimeS > this.lastStardustSimTime) {
+        this.lastStardustSimTime = state.simTimeS;
+      }
+      return;
+    }
+
+    // Subtle pooled golden/cyan stardust shedding along active ribbon segments
+    const dtS =
+      state.simTimeS > this.lastStardustSimTime
+        ? Math.min(0.05, state.simTimeS - this.lastStardustSimTime)
+        : 0;
+    const canEmitStardust =
+      state.phase === 'playing' &&
+      dtS > 0 &&
+      typeof state.particles.spawnRibbonStardust === 'function';
+    if (canEmitStardust) {
+      let maxSegId = this.lastSparkledSegId;
+      for (let i = 0; i < state.segments.length; i++) {
+        const seg = state.segments[i];
+        if (seg.id > this.lastSparkledSegId) {
+          if (seg.id > maxSegId) maxSegId = seg.id;
+          if (seg.id % 2 === 0) {
+            const c = seg.id % 4 === 0 ? palette.ribbonGlow : palette.ribbonShimmer;
+            state.particles.spawnRibbonStardust(
+              (seg.ax + seg.bx) * 0.5,
+              (seg.ay + seg.by) * 0.5,
+              c,
+            );
+          }
+        }
+      }
+      this.lastSparkledSegId = maxSegId;
+
+      this.stardustCooldownS -= dtS;
+      if (this.stardustCooldownS <= 0 && state.segments.length > 0) {
+        const pickIdx = Math.floor(state.simTimeS * 29) % state.segments.length;
+        const pick = state.segments[pickIdx];
+        if (pick && pick.age < TUNING.RIBBON_FADE_START) {
+          const c = pickIdx % 2 === 0 ? palette.ribbonShimmer : palette.ribbonGlow;
+          state.particles.spawnRibbonStardust(
+            (pick.ax + pick.bx) * 0.5,
+            (pick.ay + pick.by) * 0.5,
+            c,
+          );
+        }
+        this.stardustCooldownS = 0.045;
+      }
+    }
+    if (dtS > 0) {
+      this.lastStardustSimTime = state.simTimeS;
+    }
+
+    // Recycle stroke buckets without per-frame array allocation
+    for (let i = 0; i < this.strokeOrder.length; i++) {
+      const id = this.strokeOrder[i];
+      const arr = this.strokeBuckets.get(id);
+      if (arr) {
+        arr.length = 0;
+        this.strokeArrayPool.push(arr);
+        this.strokeBuckets.delete(id);
+      }
+    }
+    this.strokeOrder.length = 0;
+
+    for (let i = 0; i < state.segments.length; i++) {
+      const seg = state.segments[i];
+      let arr = this.strokeBuckets.get(seg.strokeId);
+      if (!arr) {
+        arr = this.strokeArrayPool.pop() ?? [];
+        this.strokeBuckets.set(seg.strokeId, arr);
+        this.strokeOrder.push(seg.strokeId);
+      }
+      arr.push(seg);
+    }
+
+    const physicsHalf = Math.max(1.4, TUNING.RIBBON_RADIUS * layout.worldScale);
+
+    ctx.save();
+    for (let b = 0; b < this.strokeOrder.length; b++) {
+      const strokeId = this.strokeOrder[b];
+      const segs = this.strokeBuckets.get(strokeId);
+      if (!segs || segs.length === 0) continue;
+      const n = segs.length;
+
+      let idx = 0;
+      while (idx < n) {
+        if (segs[idx].ghost) {
+          // Dashed translucent preview for ghost-until-clear segments (also Chaikin-smoothed!)
+          let end = idx + 1;
+          while (end < n && segs[end].ghost) end++;
+
+          const runCount = end - idx;
+          const rawLen = runCount + 1;
+          const pStart = worldToScreen(segs[idx].ax, segs[idx].ay, state.cameraX, layout);
+          const v0 = this.ensureChaikinPt(this.chaikinBufA, 0);
+          v0.x = pStart.x;
+          v0.y = pStart.y;
+          v0.age = segs[idx].age;
+          for (let j = 0; j < runCount; j++) {
+            const ps = worldToScreen(segs[idx + j].bx, segs[idx + j].by, state.cameraX, layout);
+            const v = this.ensureChaikinPt(this.chaikinBufA, j + 1);
+            v.x = ps.x;
+            v.y = ps.y;
+            v.age = segs[idx + j].age;
+          }
+
+          const c1Len = this.chaikinRelaxPass(this.chaikinBufA, rawLen, this.chaikinBufB);
+          const c2Len = this.chaikinRelaxPass(this.chaikinBufB, c1Len, this.chaikinBufA);
+
+          ctx.save();
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.setLineDash([5, 6]);
+          ctx.strokeStyle = palette.ribbonGlow;
+          ctx.globalAlpha = 0.38;
+          ctx.lineWidth = Math.max(1.5, physicsHalf * 1.45);
+          ctx.beginPath();
+          ctx.moveTo(this.chaikinBufA[0].x, this.chaikinBufA[0].y);
+          for (let k = 0; k < c2Len - 1; k++) {
+            const p0 = this.chaikinBufA[Math.max(0, k - 1)];
+            const p1 = this.chaikinBufA[k];
+            const p2 = this.chaikinBufA[k + 1];
+            const p3 = this.chaikinBufA[Math.min(c2Len - 1, k + 2)];
+            ctx.bezierCurveTo(
+              p1.x + (p2.x - p0.x) / 6,
+              p1.y + (p2.y - p0.y) / 6,
+              p2.x - (p3.x - p1.x) / 6,
+              p2.y - (p3.y - p1.y) / 6,
+              p2.x,
+              p2.y,
+            );
+          }
+          ctx.stroke();
+          ctx.restore();
+
+          idx = end;
+          continue;
+        }
+
+        // Contiguous non-ghost run
+        let end = idx + 1;
+        while (end < n && !segs[end].ghost) end++;
+
+        const runCount = end - idx;
+
+        // Populate screen polyline with micro-jitter decimation (>= 8px) before 2-pass Chaikin
+        const firstScreen = worldToScreen(segs[idx].ax, segs[idx].ay, state.cameraX, layout);
+        const rv0 = this.ensureChaikinPt(this.chaikinBufA, 0);
+        rv0.x = firstScreen.x;
+        rv0.y = firstScreen.y;
+        rv0.age = segs[idx].age;
+        let filteredLen = 1;
+
+        for (let j = 1; j < runCount; j++) {
+          const ps = worldToScreen(segs[idx + j].ax, segs[idx + j].ay, state.cameraX, layout);
+          const prevKept = this.chaikinBufA[filteredLen - 1];
+          if (Math.hypot(ps.x - prevKept.x, ps.y - prevKept.y) >= 8.5) {
+            const rv = this.ensureChaikinPt(this.chaikinBufA, filteredLen++);
+            rv.x = ps.x;
+            rv.y = ps.y;
+            rv.age = (segs[idx + j - 1].age + segs[idx + j].age) * 0.5;
+          }
+        }
+        const lastScreen = worldToScreen(segs[end - 1].bx, segs[end - 1].by, state.cameraX, layout);
+        const prevKeptEnd = this.chaikinBufA[filteredLen - 1];
+        if (
+          filteredLen >= 2 &&
+          Math.hypot(lastScreen.x - prevKeptEnd.x, lastScreen.y - prevKeptEnd.y) < 4
+        ) {
+          prevKeptEnd.x = lastScreen.x;
+          prevKeptEnd.y = lastScreen.y;
+          prevKeptEnd.age = segs[end - 1].age;
+        } else {
+          const rvLast = this.ensureChaikinPt(this.chaikinBufA, filteredLen++);
+          rvLast.x = lastScreen.x;
+          rvLast.y = lastScreen.y;
+          rvLast.age = segs[end - 1].age;
+        }
+
+        // Light [0.25, 0.5, 0.25] spatial relaxation on interior vertices removes pointer staircases
+        if (filteredLen >= 4) {
+          for (let i = 1; i < filteredLen - 1; i++) {
+            const pPrev = this.chaikinBufA[i - 1];
+            const pCurr = this.chaikinBufA[i];
+            const pNext = this.chaikinBufA[i + 1];
+            const d = this.ensureChaikinPt(this.chaikinBufB, i);
+            d.x = pPrev.x * 0.25 + pCurr.x * 0.5 + pNext.x * 0.25;
+            d.y = pPrev.y * 0.25 + pCurr.y * 0.5 + pNext.y * 0.25;
+            d.age = pCurr.age;
+          }
+          for (let i = 1; i < filteredLen - 1; i++) {
+            const s = this.chaikinBufB[i];
+            const d = this.chaikinBufA[i];
+            d.x = s.x;
+            d.y = s.y;
+          }
+        }
+
+        // 2-pass Chaikin corner-cutting relaxation -> silky Image-2 S-curves
+        const c1Len = this.chaikinRelaxPass(this.chaikinBufA, filteredLen, this.chaikinBufB);
+        const c2Len = this.chaikinRelaxPass(this.chaikinBufB, c1Len, this.chaikinBufA);
+
+        // Catmull-Rom sampling (gentle /8 tangent prevents overshoot ringing) into spineBuf
+        let spineLen = 0;
+        const SUB = c2Len < 4 ? 4 : 2;
+        let accumArc = 0;
+
+        for (let k = 0; k < c2Len - 1; k++) {
+          const p0 = this.chaikinBufA[Math.max(0, k - 1)];
+          const p1 = this.chaikinBufA[k];
+          const p2 = this.chaikinBufA[k + 1];
+          const p3 = this.chaikinBufA[Math.min(c2Len - 1, k + 2)];
+
+          const cp1x = p1.x + (p2.x - p0.x) / 8;
+          const cp1y = p1.y + (p2.y - p0.y) / 8;
+          const cp2x = p2.x - (p3.x - p1.x) / 8;
+          const cp2y = p2.y - (p3.y - p1.y) / 8;
+
+          const steps = k === c2Len - 2 ? SUB : SUB - 1;
+          for (let s = 0; s <= steps; s++) {
+            const t = s / SUB;
+            const mt = 1 - t;
+            const x =
+              mt * mt * mt * p1.x +
+              3 * mt * mt * t * cp1x +
+              3 * mt * t * t * cp2x +
+              t * t * t * p2.x;
+            const y =
+              mt * mt * mt * p1.y +
+              3 * mt * mt * t * cp1y +
+              3 * mt * t * t * cp2y +
+              t * t * t * p2.y;
+
+            if (spineLen > 0) {
+              const prev = this.spineBuf[spineLen - 1];
+              const stepDist = Math.hypot(x - prev.x, y - prev.y);
+              if (stepDist < 0.45 && !(k === c2Len - 2 && s === steps)) {
+                continue;
+              }
+              accumArc += stepDist;
+            }
+
+            const segAge = p1.age + (p2.age - p1.age) * t;
+            let fade = 1;
+            if (segAge > TUNING.RIBBON_FADE_START) {
+              fade = Math.max(
+                0,
+                1 -
+                  (segAge - TUNING.RIBBON_FADE_START) /
+                    (TUNING.RIBBON_MAX_AGE - TUNING.RIBBON_FADE_START),
+              );
+            }
+            const rem = TUNING.RIBBON_MAX_AGE - segAge;
+            let flash = 1;
+            if (rem <= TUNING.RIBBON_FLASH_BEFORE_DEATH && rem > 0) {
+              flash = 0.5 + 0.5 * Math.sin(state.simTimeS * 54);
+            }
+
+            const sp = this.ensureSpinePt(this.spineBuf, spineLen++);
+            sp.x = x;
+            sp.y = y;
+            sp.wx = state.cameraX + (x - layout.playfield.x) / layout.worldScale;
+            sp.arc = accumArc;
+            sp.age = segAge;
+            sp.fade = fade;
+            sp.flash = flash;
+          }
+        }
+
+        // Apply arc-length-normalized Image-3 double-pointed "sea-eel" width profile
+        // with world-anchored ripple modulation so surface ripples visibly rush past like trees from a train!
+        if (spineLen >= 2) {
+          const totalArc = Math.max(1, this.spineBuf[spineLen - 1].arc);
+          for (let i = 0; i < spineLen; i++) {
+            const sp = this.spineBuf[i];
+            const u = sp.arc / totalArc;
+            const tailScale = 0.18 + 0.82 * smoothstep(u / 0.24);
+            const tipScale = 0.22 + 0.78 * smoothstep((1 - u) / 0.22);
+            const coreTaper = Math.min(tailScale, tipScale);
+            const bellySwell = 1.0 + 0.35 * Math.sin(Math.PI * Math.pow(u, 0.88));
+            const fadeScale = 0.28 + 0.72 * sp.fade;
+            const swirlPulse = 0.9 + 0.1 * Math.sin(sp.wx * 0.048 + strokeId * 1.7);
+
+            sp.halfW = physicsHalf * coreTaper * fadeScale;
+            sp.glowHalfW = physicsHalf * coreTaper * bellySwell * fadeScale;
+            sp.mistHalfW =
+              physicsHalf * 2.8 * (0.3 + 0.7 * coreTaper) * fadeScale * swirlPulse;
+          }
+
+          this.drawTaperedSpine(
+            ctx,
+            spineLen,
+            strokeId,
+            state.simTimeS,
+            palette,
+            idx === 0,
+            end === n,
+          );
+        }
+
+        idx = end;
+      }
+    }
+    ctx.restore();
+  }
+
+  private fillRibbonEnvelope(
+    ctx: CanvasRenderingContext2D,
+    lx: readonly number[],
+    ly: readonly number[],
+    rx: readonly number[],
+    ry: readonly number[],
+    m: number,
+    from: number,
+    to: number,
+    fill: string | CanvasGradient,
+    alpha: number,
+    hasTailTip: boolean,
+    hasHeadTip: boolean,
+    tailExtMult: number,
+    headExtMult: number,
+    useJointDiscs: boolean,
+  ): void {
+    if (to <= from) return;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+
+    if (from === 0 && hasTailTip) {
+      const first = this.spineBuf[0];
+      const tailExt = Math.max(2.2, first.halfW * tailExtMult);
+      ctx.moveTo(
+        first.x - this.tanXBuf[0] * tailExt,
+        first.y - this.tanYBuf[0] * tailExt,
+      );
+      ctx.lineTo(lx[0], ly[0]);
+    } else {
+      ctx.moveTo(lx[from], ly[from]);
+    }
+
+    for (let i = from + 1; i <= to; i++) {
+      ctx.lineTo(lx[i], ly[i]);
+    }
+
+    if (to === m - 1 && hasHeadTip) {
+      const last = this.spineBuf[to];
+      const tipExt = Math.max(2.6, last.halfW * headExtMult);
+      ctx.lineTo(
+        last.x + this.tanXBuf[to] * tipExt,
+        last.y + this.tanYBuf[to] * tipExt,
+      );
+    }
+
+    for (let i = to; i >= from; i--) {
+      ctx.lineTo(rx[i], ry[i]);
+    }
+    ctx.closePath();
+    ctx.fill();
+
+    if (useJointDiscs) {
+      for (let i = from + 1; i < to; i++) {
+        const dot =
+          this.tanXBuf[i - 1] * this.tanXBuf[i] + this.tanYBuf[i - 1] * this.tanYBuf[i];
+        if (dot < 0.72) {
+          const hw = Math.hypot(lx[i] - rx[i], ly[i] - ry[i]) * 0.5;
+          ctx.beginPath();
+          ctx.arc(this.spineBuf[i].x, this.spineBuf[i].y, hw, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+    ctx.restore();
+  }
+
+  private drawTaperedSpine(
+    ctx: CanvasRenderingContext2D,
+    m: number,
+    strokeId: number,
+    simTimeS: number,
+    palette: DimensionPalette,
+    hasSharpTail: boolean,
+    hasSharpHead: boolean,
+  ): void {
+    for (let i = 0; i < m; i++) {
+      const pPrev = this.spineBuf[Math.max(0, i - 1)];
+      const pNext = this.spineBuf[Math.min(m - 1, i + 1)];
+      let tx = pNext.x - pPrev.x;
+      let ty = pNext.y - pPrev.y;
+      const len = Math.hypot(tx, ty) || 1;
+      tx /= len;
+      ty /= len;
+      this.tanXBuf[i] = tx;
+      this.tanYBuf[i] = ty;
+
+      const sp = this.spineBuf[i];
+      const endTaper =
+        (i === 0 && hasSharpTail) || (i === m - 1 && hasSharpHead) ? 0.38 : 1;
+      const hw = sp.halfW * endTaper;
+      const gw = sp.glowHalfW * endTaper;
+      const mw = sp.mistHalfW * (endTaper < 1 ? 0.52 : 1);
+      const nx = -ty;
+      const ny = tx;
+
+      this.leftXBuf[i] = sp.x + nx * hw;
+      this.leftYBuf[i] = sp.y + ny * hw;
+      this.rightXBuf[i] = sp.x - nx * hw;
+      this.rightYBuf[i] = sp.y - ny * hw;
+
+      this.glowLeftXBuf[i] = sp.x + nx * gw;
+      this.glowLeftYBuf[i] = sp.y + ny * gw;
+      this.glowRightXBuf[i] = sp.x - nx * gw;
+      this.glowRightYBuf[i] = sp.y - ny * gw;
+
+      this.mistLeftXBuf[i] = sp.x + nx * mw;
+      this.mistLeftYBuf[i] = sp.y + ny * mw;
+      this.mistRightXBuf[i] = sp.x - nx * mw;
+      this.mistRightYBuf[i] = sp.y - ny * mw;
+    }
+
+    let split = 0;
+    while (split < m - 1 && this.spineBuf[split].age > TUNING.RIBBON_FADE_START) {
+      split++;
+    }
+
+    const mistRgb = this.getRgbTuple(palette.ribbonGlow);
+    const shimmerRgb = this.getRgbTuple(palette.ribbonShimmer);
+    const coreRgb = this.getRgbTuple(palette.ribbonPrimary);
+
+    // Layer 1: Pure luminous white soft outer bloom (D012 — >= 15:1 contrast, zero rainbow clutter)
+    if (split > 0) {
+      const pStart = this.spineBuf[0];
+      const pEnd = this.spineBuf[split];
+      const grad = ctx.createLinearGradient(pStart.x, pStart.y, pEnd.x, pEnd.y);
+      const a0 = Math.max(0.01, pStart.fade * (0.4 + 0.6 * pStart.flash) * 0.14);
+      const a1 = Math.max(0.04, pEnd.fade * (0.4 + 0.6 * pEnd.flash) * 0.16);
+      grad.addColorStop(0, `rgba(255, 255, 255, ${a0.toFixed(3)})`);
+      grad.addColorStop(1, `rgba(255, 255, 255, ${a1.toFixed(3)})`);
+      this.fillRibbonEnvelope(
+        ctx,
+        this.mistLeftXBuf,
+        this.mistLeftYBuf,
+        this.mistRightXBuf,
+        this.mistRightYBuf,
+        m,
+        0,
+        split,
+        grad,
+        1,
+        hasSharpTail,
+        split === m - 1 && hasSharpHead,
+        2.6,
+        2.9,
+        false,
+      );
+    }
+    if (split < m - 1) {
+      this.fillRibbonEnvelope(
+        ctx,
+        this.mistLeftXBuf,
+        this.mistLeftYBuf,
+        this.mistRightXBuf,
+        this.mistRightYBuf,
+        m,
+        split,
+        m - 1,
+        '#FFFFFF',
+        0.16,
+        split === 0 && hasSharpTail,
+        hasSharpHead,
+        2.6,
+        2.9,
+        false,
+      );
+    }
+
+    // Layer 2: Luminous pure-white inner aura (1.35x belly)
+    if (split > 0) {
+      const pStart = this.spineBuf[0];
+      const pEnd = this.spineBuf[split];
+      const grad = ctx.createLinearGradient(pStart.x, pStart.y, pEnd.x, pEnd.y);
+      const a0 = Math.max(0.03, pStart.fade * (0.35 + 0.65 * pStart.flash) * 0.45);
+      const a1 = Math.max(0.08, pEnd.fade * (0.35 + 0.65 * pEnd.flash) * 0.48);
+      grad.addColorStop(0, `rgba(255, 255, 255, ${a0.toFixed(3)})`);
+      grad.addColorStop(1, `rgba(255, 255, 255, ${a1.toFixed(3)})`);
+      this.fillRibbonEnvelope(
+        ctx,
+        this.glowLeftXBuf,
+        this.glowLeftYBuf,
+        this.glowRightXBuf,
+        this.glowRightYBuf,
+        m,
+        0,
+        split,
+        grad,
+        1,
+        hasSharpTail,
+        split === m - 1 && hasSharpHead,
+        2.4,
+        2.7,
+        true,
+      );
+    }
+    if (split < m - 1) {
+      this.fillRibbonEnvelope(
+        ctx,
+        this.glowLeftXBuf,
+        this.glowLeftYBuf,
+        this.glowRightXBuf,
+        this.glowRightYBuf,
+        m,
+        split,
+        m - 1,
+        '#FFFFFF',
+        0.48,
+        split === 0 && hasSharpTail,
+        hasSharpHead,
+        2.4,
+        2.7,
+        true,
+      );
+    }
+
+    // Layer 3: Pure luminous white energy beam core (1.0x = exact 7u physics collider)
+    if (split > 0) {
+      const pStart = this.spineBuf[0];
+      const pEnd = this.spineBuf[split];
+      const tailGrad = ctx.createLinearGradient(pStart.x, pStart.y, pEnd.x, pEnd.y);
+      const startAlpha = Math.max(0.05, pStart.fade * (0.35 + 0.65 * pStart.flash) * 0.96);
+      const endAlpha = Math.max(0.15, pEnd.fade * (0.35 + 0.65 * pEnd.flash) * 0.99);
+      tailGrad.addColorStop(0, `rgba(255, 255, 255, ${startAlpha.toFixed(3)})`);
+      tailGrad.addColorStop(1, `rgba(255, 255, 255, ${endAlpha.toFixed(3)})`);
+      this.fillRibbonEnvelope(
+        ctx,
+        this.leftXBuf,
+        this.leftYBuf,
+        this.rightXBuf,
+        this.rightYBuf,
+        m,
+        0,
+        split,
+        tailGrad,
+        1,
+        hasSharpTail,
+        split === m - 1 && hasSharpHead,
+        2.3,
+        2.6,
+        true,
+      );
+    }
+    if (split < m - 1) {
+      this.fillRibbonEnvelope(
+        ctx,
+        this.leftXBuf,
+        this.leftYBuf,
+        this.rightXBuf,
+        this.rightYBuf,
+        m,
+        split,
+        m - 1,
+        '#FFFFFF',
+        1.0,
+        split === 0 && hasSharpTail,
+        hasSharpHead,
+        2.3,
+        2.6,
+        true,
+      );
+    }
+
+    // Subtle pure-white world-anchored motion glints (bolted to fixed worldX so the white beam rushes past cleanly!)
+    ctx.save();
+    let lastGlintCell = -999999;
+    for (let i = 2; i < m - 2; i++) {
+      const sp = this.spineBuf[i];
+      if (sp.fade < 0.16) continue;
+      const glintCell = Math.floor(sp.wx / 84);
+      if (glintCell !== lastGlintCell) {
+        lastGlintCell = glintCell;
+        const seed = Math.abs(glintCell * 2654435761 + strokeId * 199) >>> 0;
+        const h1 = (seed % 97) / 97;
+        const h2 = ((seed >>> 7) % 89) / 89;
+        const twinkle = 0.25 + 0.75 * (0.5 + 0.5 * Math.sin(simTimeS * 4.4 + h1 * 12));
+        const nx = -this.tanYBuf[i];
+        const ny = this.tanXBuf[i];
+        const side = h2 > 0.5 ? 1 : -1;
+        const dist = sp.mistHalfW * (0.78 + h1 * 0.85);
+        const sx = sp.x + nx * side * dist;
+        const sy = sp.y + ny * side * dist;
+        const r = 1.5 + h2 * 1.9;
+        const c = r * 0.22;
+        ctx.globalAlpha = sp.fade * twinkle * 0.7;
+        ctx.fillStyle = '#FFFFFF';
+        ctx.beginPath();
+        ctx.moveTo(sx, sy - r);
+        ctx.quadraticCurveTo(sx + c, sy - c, sx + r, sy);
+        ctx.quadraticCurveTo(sx + c, sy + c, sx, sy + r);
+        ctx.quadraticCurveTo(sx - c, sy + c, sx - r, sy);
+        ctx.quadraticCurveTo(sx - c, sy - c, sx, sy - r);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+    void mistRgb;
+    void shimmerRgb;
+    void coreRgb;
+  }
+
+  private drawCuteEyes(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    eyeSep: number,
+    eyeR: number,
+    lookX: number,
+    lookY: number,
+    blink: boolean,
+    eyeColor: string,
+    cheekColor: string,
+  ): void {
+    ctx.save();
+    ctx.translate(cx, cy);
+
+    // Soft cute cheek blush dots
+    ctx.fillStyle = cheekColor;
+    ctx.globalAlpha = 0.42;
+    for (const side of [-1, 1] as const) {
+      ctx.beginPath();
+      ctx.ellipse(side * (eyeSep + eyeR * 0.65), eyeR * 0.85, eyeR * 0.7, eyeR * 0.4, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.globalAlpha = 1;
+    if (blink) {
+      // Adorable sleepy/happy curved crescent eyes
+      ctx.strokeStyle = eyeColor;
+      ctx.lineWidth = Math.max(1.4, eyeR * 0.55);
+      ctx.lineCap = 'round';
+      for (const side of [-1, 1] as const) {
+        ctx.beginPath();
+        ctx.arc(side * eyeSep, 0, eyeR * 0.9, 0.18 * Math.PI, 0.82 * Math.PI);
+        ctx.stroke();
+      }
+    } else {
+      for (const side of [-1, 1] as const) {
+        const ex = side * eyeSep;
+        ctx.fillStyle = eyeColor;
+        ctx.beginPath();
+        ctx.ellipse(ex, 0, eyeR * 0.95, eyeR * 1.1, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Subtle dark pupil looking slightly toward traveler + white sparkle highlight
+        ctx.fillStyle = '#0D1020';
+        ctx.beginPath();
+        ctx.arc(ex + lookX * eyeR * 0.28, lookY * eyeR * 0.25, eyeR * 0.44, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#FFFFFF';
+        ctx.beginPath();
+        ctx.arc(ex - eyeR * 0.28, -eyeR * 0.34, Math.max(0.8, eyeR * 0.3), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
+  /**
+   * Draw all 5 theme-blended bioluminescent world sculptures/creatures:
+   * - Harmonized directly into each Dimension's midnight sapphire (D1) or royal amethyst (D2)
+   *   palette as luminous crystalline/architectural world art (echoing the reference video's
+   *   integrated visual enhancement) while strictly preserving exact solver.ts colliders and
+   *   >= 6:1 luminous 3u hazard rims (Rule 6).
+   */
+  private drawHazards(
+    ctx: CanvasRenderingContext2D,
+    layout: LayoutMetrics,
+    state: RenderState,
+    palette: DimensionPalette,
+  ): void {
+    const rimPx = Math.max(2, TUNING.HAZARD_RIM_WIDTH_U * layout.worldScale);
+    const pulse = 0.85 + 0.15 * Math.sin(state.simTimeS * 4.2);
+
+    for (const h of state.hazards) {
+      if (h.x < state.cameraX - 240 || h.x > state.cameraX + TUNING.WORLD_WIDTH + 240) {
+        continue;
+      }
+      const pos = worldToScreen(h.x, h.y, state.cameraX, layout);
+      const w = h.width * layout.worldScale;
+      const ht = h.height * layout.worldScale;
+      const kind = h.kind as
+        | 'monolith'
+        | 'l_shard'
+        | 'orb'
+        | 'crystal_cross'
+        | 'twin_petal';
+      const blink = Math.sin(state.simTimeS * 2.1 + h.oscPhase * 1.7) > 0.94;
+
+      ctx.save();
+      ctx.translate(pos.x, pos.y);
+      ctx.rotate(h.angle);
+
+      // Soft ambient dimensional aura blending the obstacle organically into the starry sky
+      ctx.shadowColor = palette.ribbonGlow;
+      ctx.shadowBlur = 13 * pulse;
+      ctx.fillStyle = palette.hazardFill;
+      ctx.strokeStyle = palette.hazardRim;
+      ctx.lineWidth = rimPx;
+      ctx.lineJoin = 'round';
+
+      switch (kind) {
+        case 'monolith': {
+          // D1 Astral Sea-Lantern Pillar: translucent twilight sapphire-glass sculpture with
+          // luminous aqua crystal flutes, moon-gold heart, filigree star, & sleepy lantern eyes
+          const hw = w * 0.5;
+          const hh = ht * 0.5;
+          const cornerR = Math.min(w, ht) * 0.3;
+
+          const bodyGrad = ctx.createLinearGradient(-hw, -hh, hw, hh);
+          bodyGrad.addColorStop(0, '#13375E');
+          bodyGrad.addColorStop(0.5, '#0B203D');
+          bodyGrad.addColorStop(1, '#102F52');
+          ctx.fillStyle = bodyGrad;
+
+          ctx.beginPath();
+          ctx.roundRect(-hw, -hh, w, ht, cornerR);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.shadowBlur = 0;
+
+          // Frosted moonlight glass highlight along upper-left bevel (blends into cosmic ocean)
+          const bevelGrad = ctx.createLinearGradient(-hw, -hh, hw * 0.6, -hh + Math.min(ht, w) * 0.9);
+          bevelGrad.addColorStop(0, 'rgba(148, 232, 255, 0.28)');
+          bevelGrad.addColorStop(0.6, 'rgba(116, 224, 255, 0.06)');
+          bevelGrad.addColorStop(1, 'rgba(116, 224, 255, 0)');
+          ctx.fillStyle = bevelGrad;
+          ctx.beginPath();
+          ctx.roundRect(-hw + rimPx * 0.8, -hh + rimPx * 0.8, w - rimPx * 1.6, ht - rimPx * 1.6, cornerR * 0.78);
+          ctx.fill();
+
+          // Warm bioluminescent pearl-gold lantern core
+          const heartR = Math.min(w, ht) * 0.48;
+          const heartY = ht >= w ? -hh * 0.12 : 0;
+          const lanternGrad = ctx.createRadialGradient(0, heartY, 1, 0, heartY, heartR * 1.55);
+          lanternGrad.addColorStop(0, 'rgba(255, 232, 178, 0.46)');
+          lanternGrad.addColorStop(0.45, 'rgba(116, 224, 255, 0.16)');
+          lanternGrad.addColorStop(1, 'rgba(116, 224, 255, 0)');
+          ctx.fillStyle = lanternGrad;
+          ctx.beginPath();
+          ctx.roundRect(-hw + rimPx, -hh + rimPx, w - rimPx * 2, ht - rimPx * 2, cornerR * 0.72);
+          ctx.fill();
+
+          // Delicate carved celestial arch / aqua flute lines inside glass body
+          ctx.strokeStyle = 'rgba(148, 232, 255, 0.34)';
+          ctx.lineWidth = Math.max(1, rimPx * 0.42);
+          ctx.beginPath();
+          ctx.roundRect(
+            -hw * 0.56,
+            -hh * 0.66,
+            w * 0.56,
+            ht * 0.66,
+            Math.max(4, cornerR * 0.5),
+          );
+          ctx.stroke();
+
+          // Small glowing celestial diamond ornament near lantern base (or side on wide bars)
+          const starR = Math.max(2.5, Math.min(w, ht) * 0.11);
+          const starY = ht >= w ? hh * 0.46 : 0;
+          const starX = ht >= w ? 0 : hw * 0.54;
+          ctx.fillStyle = 'rgba(255, 238, 192, 0.72)';
+          ctx.beginPath();
+          ctx.moveTo(starX, starY - starR);
+          ctx.lineTo(starX + starR * 0.65, starY);
+          ctx.lineTo(starX, starY + starR);
+          ctx.lineTo(starX - starR * 0.65, starY);
+          ctx.closePath();
+          ctx.fill();
+
+          // Cute glowing celestial lantern eyes
+          const minDim = Math.min(w, ht);
+          const eyeSep = Math.max(4, minDim * 0.19);
+          const eyeR = Math.max(2, minDim * 0.082);
+          this.drawCuteEyes(
+            ctx,
+            0,
+            heartY,
+            eyeSep,
+            eyeR,
+            -0.35,
+            0,
+            blink || (ht > w * 2.2 && Math.sin(state.simTimeS * 1.4 + h.oscPhase) > 0.25),
+            '#FFF7DB',
+            '#FFB085',
+          );
+
+          // Delicate non-lethal drifting aqua halo-ring & shimmering sea-silk tassel
+          const haloBob = Math.sin(state.simTimeS * 2.8 + h.oscPhase) * 2.2 * layout.worldScale;
+          ctx.save();
+          ctx.globalAlpha = 0.32;
+          ctx.strokeStyle = palette.ribbonGlow;
+          ctx.lineWidth = Math.max(1.1, rimPx * 0.42);
+          ctx.beginPath();
+          ctx.ellipse(
+            0,
+            -hh - 5.5 * layout.worldScale + haloBob,
+            Math.max(7, hw * 0.68),
+            2.6 * layout.worldScale,
+            0,
+            0,
+            Math.PI * 2,
+          );
+          ctx.stroke();
+          if (ht >= w) {
+            ctx.beginPath();
+            ctx.moveTo(-3 * layout.worldScale, hh + 2);
+            ctx.quadraticCurveTo(
+              -5 * layout.worldScale,
+              hh + 7 * layout.worldScale,
+              -2 * layout.worldScale,
+              hh + 11 * layout.worldScale,
+            );
+            ctx.moveTo(3 * layout.worldScale, hh + 2);
+            ctx.quadraticCurveTo(
+              5 * layout.worldScale,
+              hh + 7 * layout.worldScale,
+              2 * layout.worldScale,
+              hh + 11 * layout.worldScale,
+            );
+            ctx.stroke();
+          }
+          ctx.restore();
+          break;
+        }
+
+        case 'l_shard': {
+          // D1 Bioluminescent Reef-Jelly Crest: translucent sapphire-aqua glass L-sculpture
+          // with shimmering internal cyan veins, luminous moon-coral rim, & drifting tendrils
+          const hw = w * 0.5;
+          const hh = ht * 0.5;
+          const arm = Math.max(
+            10 * layout.worldScale,
+            Math.min(Math.min(w, ht) * 0.85, w * TUNING.L_SHARD_ARM_RATIO),
+          );
+          const rad = Math.min(arm * 0.36, 11 * layout.worldScale);
+
+          const jellyGrad = ctx.createLinearGradient(-hw, -hh, hw, hh);
+          jellyGrad.addColorStop(0, '#164673');
+          jellyGrad.addColorStop(0.55, '#0C2545');
+          jellyGrad.addColorStop(1, '#143963');
+          ctx.fillStyle = jellyGrad;
+
+          ctx.beginPath();
+          ctx.moveTo(-hw + rad, -hh);
+          ctx.arcTo(-hw + arm, -hh, -hw + arm, hh - arm, rad);
+          ctx.arcTo(-hw + arm, hh - arm, hw, hh - arm, rad * 0.65);
+          ctx.arcTo(hw, hh - arm, hw, hh, rad);
+          ctx.arcTo(hw, hh, -hw, hh, rad);
+          ctx.arcTo(-hw, hh, -hw, -hh, rad);
+          ctx.arcTo(-hw, -hh, -hw + arm, -hh, rad);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.shadowBlur = 0;
+
+          // Internal bioluminescent aquamarine reef glow along spine
+          ctx.strokeStyle = 'rgba(122, 232, 255, 0.32)';
+          ctx.lineWidth = Math.max(1.2, rimPx * 0.48);
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(-hw + arm * 0.5, -hh + arm * 0.45);
+          ctx.lineTo(-hw + arm * 0.5, hh - arm * 0.5);
+          ctx.lineTo(hw - arm * 0.4, hh - arm * 0.5);
+          ctx.stroke();
+
+          // Soft bioluminescent dome glow at head lobe
+          const lobeX = -hw + arm * 0.5;
+          const lobeY = -hh + arm * 0.55;
+          const domeGrad = ctx.createRadialGradient(lobeX, lobeY, 1, lobeX, lobeY, arm * 0.78);
+          domeGrad.addColorStop(0, 'rgba(255, 232, 178, 0.34)');
+          domeGrad.addColorStop(0.55, 'rgba(116, 224, 255, 0.16)');
+          domeGrad.addColorStop(1, 'rgba(116, 224, 255, 0)');
+          ctx.fillStyle = domeGrad;
+          ctx.beginPath();
+          ctx.arc(lobeX, lobeY, arm * 0.78, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Cute wide glowing eyes on the head lobe (upright even when L is rotated PI)
+          ctx.save();
+          ctx.translate(lobeX, lobeY + arm * 0.06);
+          if (Math.cos(h.angle) < 0) {
+            ctx.rotate(Math.PI);
+          }
+          this.drawCuteEyes(
+            ctx,
+            0,
+            0,
+            Math.max(4, arm * 0.19),
+            Math.max(2.1, arm * 0.088),
+            -0.3,
+            0,
+            blink,
+            '#FFF7DB',
+            '#FFB085',
+          );
+          ctx.restore();
+
+          // 3 gently sine-waving non-lethal bioluminescent aqua tendrils below foot
+          ctx.save();
+          ctx.globalAlpha = 0.3;
+          ctx.strokeStyle = palette.ribbonGlow;
+          ctx.lineWidth = Math.max(1.1, rimPx * 0.42);
+          ctx.lineCap = 'round';
+          for (let tIdx = 0; tIdx < 3; tIdx++) {
+            const tx = -hw + arm * 0.4 + tIdx * ((w - arm * 0.8) * 0.45);
+            const wave = Math.sin(state.simTimeS * 4.6 + h.oscPhase + tIdx * 1.4) * 5 * layout.worldScale;
+            const tendrilLen = (11 + (tIdx % 2) * 4) * layout.worldScale;
+            ctx.beginPath();
+            ctx.moveTo(tx, hh + 1);
+            ctx.quadraticCurveTo(
+              tx + wave,
+              hh + tendrilLen * 0.55,
+              tx - wave * 0.6,
+              hh + tendrilLen,
+            );
+            ctx.stroke();
+          }
+          ctx.restore();
+          break;
+        }
+
+        case 'orb': {
+          const r = Math.max(8, w * TUNING.ORB_RADIUS_RATIO + 1 * layout.worldScale);
+          const tailDir = h.vx > 20 ? -1 : 1;
+          const faceDir = -tailDir;
+
+          // Luminous bioluminescent comet wake harmonized with world sky + rim glow
+          ctx.save();
+          ctx.rotate(-h.angle);
+          const tailLen = r * 2.65;
+          const tailGrad = ctx.createLinearGradient(0, 0, tailDir * tailLen, 0);
+          tailGrad.addColorStop(0, palette.hazardRim);
+          tailGrad.addColorStop(0.45, palette.ribbonGlow);
+          tailGrad.addColorStop(1, 'rgba(116, 224, 255, 0)');
+          ctx.globalAlpha = 0.38 * pulse;
+          ctx.fillStyle = tailGrad;
+          ctx.beginPath();
+          ctx.moveTo(0, -r * 0.72);
+          ctx.lineTo(tailDir * tailLen, 0);
+          ctx.lineTo(0, r * 0.72);
+          ctx.closePath();
+          ctx.fill();
+
+          if (state.dimensionId === 1) {
+            const finFlap = Math.sin(state.simTimeS * 12 + h.oscPhase) * 0.32;
+            ctx.globalAlpha = 0.34;
+            ctx.fillStyle = palette.ribbonGlow;
+            for (const fSide of [-1, 1] as const) {
+              ctx.save();
+              ctx.translate(tailDir * r * 0.42, fSide * r * 0.92);
+              ctx.rotate(fSide * (0.4 + finFlap));
+              ctx.beginPath();
+              ctx.ellipse(0, 0, r * 0.36, r * 0.2, 0, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.restore();
+            }
+          } else {
+            ctx.globalAlpha = 0.38;
+            ctx.strokeStyle = palette.ribbonGlow;
+            ctx.lineWidth = Math.max(1.2, rimPx * 0.48);
+            ctx.beginPath();
+            ctx.arc(0, -r * 0.8, r * 0.48, Math.PI * 0.15, Math.PI * 0.85, true);
+            ctx.stroke();
+          }
+          ctx.restore();
+
+          // Harmonized faceted gemstone-glass core + luminous 3u rim
+          const orbGrad = ctx.createRadialGradient(-r * 0.25, -r * 0.25, r * 0.1, 0, 0, r);
+          if (state.dimensionId === 1) {
+            orbGrad.addColorStop(0, '#22598A');
+            orbGrad.addColorStop(0.65, '#0D274A');
+            orbGrad.addColorStop(1, '#091A33');
+          } else {
+            orbGrad.addColorStop(0, '#4E268A');
+            orbGrad.addColorStop(0.65, '#221044');
+            orbGrad.addColorStop(1, '#16092E');
+          }
+          ctx.fillStyle = orbGrad;
+          ctx.beginPath();
+          ctx.arc(0, 0, r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.shadowBlur = 0;
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.18)';
+          ctx.beginPath();
+          ctx.arc(faceDir * r * 0.18, -r * 0.26, r * 0.38, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.save();
+          ctx.rotate(-h.angle);
+          this.drawCuteEyes(
+            ctx,
+            faceDir * r * 0.24,
+            -r * 0.04,
+            Math.max(3, r * 0.27),
+            Math.max(1.9, r * 0.18),
+            faceDir * 0.45,
+            0,
+            blink,
+            '#FFF8E2',
+            palette.hazardRim,
+          );
+          ctx.restore();
+          break;
+        }
+
+        case 'twin_petal': {
+          // D2 Bi-Color Geometric Astral Moth / Twin-Leaf Sculpture (inspired by reference purple world!)
+          // Alternating iridescent royal-amethyst & moonlight-lilac/pearl crystal wings + orchid-blossom 3u rim
+          const halfLen = w * 0.5;
+          const halfThick = ht * 0.5;
+          const spread = TUNING.TWIN_PETAL_HALF_ANGLE_RAD;
+          const flutter = Math.sin(state.simTimeS * 8.2 + h.oscPhase) * 0.08;
+          const angles = [-spread + flutter, spread - flutter];
+
+          for (let bIdx = 0; bIdx < angles.length; bIdx++) {
+            const bladeAngle = angles[bIdx];
+            ctx.save();
+            ctx.rotate(bladeAngle);
+
+            const wingGrad = ctx.createLinearGradient(-halfLen, 0, halfLen, 0);
+            if (bIdx === 0) {
+              wingGrad.addColorStop(0, '#44207A');
+              wingGrad.addColorStop(0.5, '#25114A');
+              wingGrad.addColorStop(1, '#582E96');
+            } else {
+              wingGrad.addColorStop(0, '#5A328E');
+              wingGrad.addColorStop(0.5, '#2B1454');
+              wingGrad.addColorStop(1, '#3D206E');
+            }
+            ctx.fillStyle = wingGrad;
+
+            ctx.beginPath();
+            ctx.moveTo(-halfLen, 0);
+            ctx.quadraticCurveTo(-halfLen * 0.42, -halfThick * 1.18, 0, -halfThick * 0.92);
+            ctx.quadraticCurveTo(halfLen * 0.42, -halfThick * 1.18, halfLen, 0);
+            ctx.quadraticCurveTo(halfLen * 0.42, halfThick * 1.18, 0, halfThick * 0.92);
+            ctx.quadraticCurveTo(-halfLen * 0.42, halfThick * 1.18, -halfLen, 0);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+
+            // Luminous bi-color inner petal inlay (echoing reference video's sculptural lavender + pearl leaf!)
+            ctx.shadowBlur = 0;
+            ctx.fillStyle = bIdx === 0 ? 'rgba(218, 172, 255, 0.24)' : 'rgba(240, 232, 198, 0.22)';
+            ctx.beginPath();
+            ctx.moveTo(0, -halfThick * 0.65);
+            ctx.quadraticCurveTo(halfLen * 0.45, -halfThick * 0.72, halfLen * 0.76, 0);
+            ctx.lineTo(0, 0);
+            ctx.closePath();
+            ctx.fill();
+
+            ctx.strokeStyle = 'rgba(235, 196, 255, 0.36)';
+            ctx.lineWidth = Math.max(1, rimPx * 0.4);
+            ctx.beginPath();
+            ctx.moveTo(-halfLen * 0.76, 0);
+            ctx.lineTo(halfLen * 0.76, 0);
+            ctx.stroke();
+
+            ctx.fillStyle = 'rgba(255, 228, 152, 0.72)';
+            ctx.beginPath();
+            ctx.arc(halfLen * 0.54, 0, Math.max(1.5, halfThick * 0.22), 0, Math.PI * 2);
+            ctx.arc(-halfLen * 0.54, 0, Math.max(1.5, halfThick * 0.22), 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          }
+
+          // Amethyst jewel moth body + cute upright eyes + delicate curly lilac antennae
+          ctx.shadowBlur = 0;
+          ctx.save();
+          ctx.rotate(-h.angle);
+          const coreR = Math.max(6, halfThick * 0.78);
+          ctx.fillStyle = '#2B1352';
+          ctx.strokeStyle = palette.hazardRim;
+          ctx.lineWidth = Math.max(1.8, rimPx * 0.8);
+          ctx.beginPath();
+          ctx.ellipse(0, 0, coreR * 0.95, coreR * 1.18, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.save();
+          ctx.globalAlpha = 0.4;
+          ctx.strokeStyle = palette.ribbonGlow;
+          ctx.lineWidth = Math.max(1, rimPx * 0.42);
+          ctx.lineCap = 'round';
+          for (const aSide of [-1, 1] as const) {
+            ctx.beginPath();
+            ctx.moveTo(aSide * coreR * 0.35, -coreR * 1.05);
+            ctx.quadraticCurveTo(
+              aSide * coreR * 1.1,
+              -coreR * 1.95,
+              aSide * coreR * 1.5,
+              -coreR * 1.55,
+            );
+            ctx.stroke();
+          }
+          ctx.restore();
+
+          this.drawCuteEyes(
+            ctx,
+            0,
+            -coreR * 0.08,
+            Math.max(2.6, coreR * 0.38),
+            Math.max(1.6, coreR * 0.24),
+            -0.3,
+            0,
+            blink,
+            '#FFF8E2',
+            '#FF80B5',
+          );
+          ctx.restore();
+          break;
+        }
+
+        case 'crystal_cross':
+        default: {
+          // D2 Spinning Astral Crystal Pinwheel / Origami Star-Windmill (echoing reference video!)
+          const halfLen = w * 0.5;
+          const halfThick = ht * 0.5;
+          const tip = halfThick * 0.85;
+
+          const pinGrad = ctx.createRadialGradient(0, 0, halfThick * 0.4, 0, 0, halfLen);
+          pinGrad.addColorStop(0, '#4C2588');
+          pinGrad.addColorStop(0.55, '#25114A');
+          pinGrad.addColorStop(1, '#3A1C6B');
+          ctx.fillStyle = pinGrad;
+
+          ctx.beginPath();
+          for (let arm = 0; arm < 4; arm++) {
+            const a = (arm * Math.PI) / 2;
+            const ca = Math.cos(a);
+            const sa = Math.sin(a);
+            const px = (lx: number, ly: number) => lx * ca - ly * sa;
+            const py = (lx: number, ly: number) => lx * sa + ly * ca;
+
+            if (arm === 0) {
+              ctx.moveTo(px(halfThick, -halfThick), py(halfThick, -halfThick));
+            } else {
+              ctx.lineTo(px(halfThick, -halfThick), py(halfThick, -halfThick));
+            }
+            ctx.lineTo(px(halfLen - tip, -halfThick), py(halfLen - tip, -halfThick));
+            ctx.lineTo(px(halfLen, 0), py(halfLen, 0));
+            ctx.lineTo(px(halfLen - tip, halfThick), py(halfLen - tip, halfThick));
+            ctx.lineTo(px(halfThick, halfThick), py(halfThick, halfThick));
+          }
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.shadowBlur = 0;
+          // Faceted frosted-lilac crystal half-blade sheen (creates authentic spinning origami prism light!)
+          ctx.fillStyle = 'rgba(230, 190, 255, 0.22)';
+          for (let arm = 0; arm < 4; arm++) {
+            const a = (arm * Math.PI) / 2;
+            const ca = Math.cos(a);
+            const sa = Math.sin(a);
+            const px = (lx: number, ly: number) => lx * ca - ly * sa;
+            const py = (lx: number, ly: number) => lx * sa + ly * ca;
+            ctx.beginPath();
+            ctx.moveTo(px(halfThick, 0), py(halfThick, 0));
+            ctx.lineTo(px(halfThick, -halfThick * 0.85), py(halfThick, -halfThick * 0.85));
+            ctx.lineTo(px(halfLen - tip, -halfThick * 0.85), py(halfLen - tip, -halfThick * 0.85));
+            ctx.lineTo(px(halfLen * 0.94, 0), py(halfLen * 0.94, 0));
+            ctx.closePath();
+            ctx.fill();
+          }
+
+          // Origami crease ribs
+          ctx.strokeStyle = 'rgba(255, 240, 200, 0.34)';
+          ctx.lineWidth = Math.max(1, rimPx * 0.38);
+          const ribInner = halfThick * 1.08;
+          ctx.beginPath();
+          ctx.moveTo(-halfLen * 0.84, 0);
+          ctx.lineTo(-ribInner, 0);
+          ctx.moveTo(ribInner, 0);
+          ctx.lineTo(halfLen * 0.84, 0);
+          ctx.moveTo(0, -halfLen * 0.84);
+          ctx.lineTo(0, -ribInner);
+          ctx.moveTo(0, ribInner);
+          ctx.lineTo(0, halfLen * 0.84);
+          ctx.stroke();
+
+          const starGlow = ctx.createRadialGradient(0, 0, 1, 0, 0, halfThick * 1.65);
+          starGlow.addColorStop(0, 'rgba(255, 224, 140, 0.44)');
+          starGlow.addColorStop(0.55, 'rgba(230, 168, 255, 0.16)');
+          starGlow.addColorStop(1, 'rgba(230, 168, 255, 0)');
+          ctx.fillStyle = starGlow;
+          ctx.beginPath();
+          ctx.arc(0, 0, halfThick * 1.65, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Adorable blinking celestial eyes at the core (counter-rotated upright!)
+          ctx.save();
+          ctx.rotate(-h.angle);
+          this.drawCuteEyes(
+            ctx,
+            0,
+            0,
+            Math.max(4, halfThick * 0.48),
+            Math.max(2.2, halfThick * 0.3),
+            0,
+            0,
+            blink,
+            '#FFF8E2',
+            '#FF80B5',
+          );
+          ctx.restore();
+          break;
+        }
+      }
+
+      ctx.restore();
+    }
+  }
+
+  private drawShards(
+    ctx: CanvasRenderingContext2D,
+    layout: LayoutMetrics,
+    state: RenderState,
+    palette: DimensionPalette,
+  ): void {
+    for (const s of state.shards) {
+      if (s.collected) continue;
+      if (s.x < state.cameraX - 40 || s.x > state.cameraX + TUNING.WORLD_WIDTH + 40) {
+        continue;
+      }
+      const pos = worldToScreen(s.x, s.y, state.cameraX, layout);
+      const r =
+        s.radius * layout.worldScale * (0.92 + 0.1 * Math.sin(state.simTimeS * 5 + s.pulsePhase));
+      ctx.save();
+      ctx.translate(pos.x, pos.y);
+      ctx.rotate(state.simTimeS * 1.4 + s.pulsePhase);
+      ctx.shadowColor = palette.shardRim;
+      ctx.shadowBlur = 12;
+      ctx.fillStyle = palette.shardFill;
+      ctx.strokeStyle = palette.shardRim;
+      ctx.lineWidth = Math.max(1.5, 2 * layout.worldScale);
+      ctx.beginPath();
+      ctx.moveTo(0, -r);
+      ctx.lineTo(r * 0.72, 0);
+      ctx.lineTo(0, r);
+      ctx.lineTo(-r * 0.72, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Inner crystal glint
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.moveTo(0, -r * 0.45);
+      ctx.lineTo(r * 0.3, 0);
+      ctx.lineTo(0, r * 0.45);
+      ctx.lineTo(-r * 0.3, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  private drawPortal(
+    ctx: CanvasRenderingContext2D,
+    layout: LayoutMetrics,
+    state: RenderState,
+    palette: DimensionPalette,
+  ): void {
+    const p = state.portal;
+    if (p.x < state.cameraX - 180 || p.x > state.cameraX + TUNING.WORLD_WIDTH + 180) {
+      return;
+    }
+    const pos = worldToScreen(p.x, p.y, state.cameraX, layout);
+    const rx = 34 * layout.worldScale;
+    const ry = p.height * 0.5 * layout.worldScale;
+
+    ctx.save();
+    ctx.translate(pos.x, pos.y);
+
+    const grad = ctx.createRadialGradient(0, 0, rx * 0.2, 0, 0, ry * 1.25);
+    grad.addColorStop(0, palette.portalInner);
+    grad.addColorStop(0.45, palette.portalOuter);
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = grad;
+    ctx.globalAlpha = 0.58;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, rx * 2.1, ry * 1.25, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.globalAlpha = 0.96;
+    ctx.strokeStyle = palette.portalOuter;
+    ctx.lineWidth = Math.max(2, 3.5 * layout.worldScale);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = palette.portalInner;
+    ctx.lineWidth = Math.max(1.5, 2 * layout.worldScale);
+    ctx.setLineDash([12, 10]);
+    ctx.lineDashOffset = -state.simTimeS * 95;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, rx * 0.68, ry * 0.82, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.fillStyle = palette.portalInner;
+    for (let i = 0; i < 8; i++) {
+      const t = (state.simTimeS * 0.9 + i / 8) % 1;
+      const a = i * 0.8 + state.simTimeS * 2.2;
+      const dist = (1 - t) * rx * 2.4;
+      const mx = Math.cos(a) * dist;
+      const my = Math.sin(a) * dist * (ry / rx) * 0.7;
+      ctx.globalAlpha = Math.sin(t * Math.PI) * 0.85;
+      ctx.beginPath();
+      ctx.arc(mx, my, Math.max(1.5, 2.8 * layout.worldScale * (1 - t * 0.5)), 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
+  private drawTravelerTrail(
+    ctx: CanvasRenderingContext2D,
+    layout: LayoutMetrics,
+    state: RenderState,
+    palette: DimensionPalette,
+  ): void {
+    const trail = state.particles.trail;
+    if (trail.length < 2) return;
+
+    const boost = state.particles.boostGlow;
+    const boostColor = state.dimensionId === 1 ? '#45FFA4' : '#FFE875';
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    for (let i = 1; i < trail.length; i++) {
+      const frac = i / trail.length;
+      const a = worldToScreen(trail[i - 1].x, trail[i - 1].y, state.cameraX, layout);
+      const b = worldToScreen(trail[i].x, trail[i].y, state.cameraX, layout);
+      const localBoost = Math.max(boost * 0.7, trail[i].boost);
+      ctx.globalAlpha = frac * frac * (0.34 + localBoost * 0.42);
+      ctx.strokeStyle = localBoost > 0.18 ? boostColor : palette.travelerRing;
+      ctx.lineWidth = Math.max(
+        1.5,
+        TUNING.TRAVELER_RADIUS * (1.15 + localBoost * 0.45) * layout.worldScale * frac,
+      );
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+    }
+
+    // Velocity-reactive speed streak lines during boost surge
+    if (boost > 0.05) {
+      const tr = state.traveler;
+      const ix = tr.prevX + state.alpha * (tr.x - tr.prevX);
+      const iy = tr.prevY + state.alpha * (tr.y - tr.prevY);
+      const pos = worldToScreen(ix, iy, state.cameraX, layout);
+      const r = TUNING.TRAVELER_RADIUS * layout.worldScale;
+      ctx.strokeStyle = boostColor;
+      ctx.lineWidth = Math.max(1.4, 2.2 * layout.worldScale);
+      for (const dy of [-0.9, 0, 0.9]) {
+        const len = r * (2.6 + boost * 3.2) * (dy === 0 ? 1.25 : 0.85);
+        ctx.globalAlpha = boost * (dy === 0 ? 0.78 : 0.52);
+        ctx.beginPath();
+        ctx.moveTo(pos.x - r * 0.8, pos.y + dy * r);
+        ctx.lineTo(pos.x - r * 0.8 - len, pos.y + dy * r);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  private drawTraveler(
+    ctx: CanvasRenderingContext2D,
+    layout: LayoutMetrics,
+    state: RenderState,
+    palette: DimensionPalette,
+  ): void {
+    const tr = state.traveler;
+    const ix = tr.prevX + state.alpha * (tr.x - tr.prevX);
+    const iy = tr.prevY + state.alpha * (tr.y - tr.prevY);
+    const iAngle = tr.prevAngle + state.alpha * (tr.angle - tr.prevAngle);
+
+    const pos = worldToScreen(ix, iy, state.cameraX, layout);
+    const r = TUNING.TRAVELER_RADIUS * layout.worldScale;
+    const boost = state.particles.boostGlow;
+
+    ctx.save();
+    ctx.translate(pos.x, pos.y);
+
+    if (tr.squash > 0.002) {
+      ctx.rotate(tr.squashNormalAngle);
+      ctx.scale(1 - tr.squash, 1 + tr.squash);
+      ctx.rotate(-tr.squashNormalAngle);
+    }
+
+    const boostRing = state.dimensionId === 1 ? '#4EFFA8' : '#FFE875';
+    ctx.shadowColor = boost > 0.2 ? boostRing : palette.travelerRing;
+    ctx.shadowBlur = 14 + boost * 10;
+
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = Math.max(2.6, r * 0.35);
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.82, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.shadowBlur = 0;
+    ctx.rotate(iAngle);
+    ctx.strokeStyle = boost > 0.2 ? boostRing : palette.travelerRing;
+    ctx.lineWidth = Math.max(1.5, r * 0.16);
+    for (let i = 0; i < 4; i++) {
+      const a = (i * Math.PI) / 2;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a) * r * 0.35, Math.sin(a) * r * 0.35);
+      ctx.lineTo(Math.cos(a) * r * 0.72, Math.sin(a) * r * 0.72);
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = palette.travelerCore;
+    ctx.beginPath();
+    ctx.arc(0, 0, Math.max(2, r * 0.19), 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  private drawParticles(
+    ctx: CanvasRenderingContext2D,
+    layout: LayoutMetrics,
+    state: RenderState,
+  ): void {
+    ctx.save();
+    for (const r of state.particles.rings) {
+      if (!r.active) continue;
+      const t = r.age / r.maxAge;
+      const ease = 1 - (1 - t) * (1 - t);
+      const pos = worldToScreen(r.x, r.y, state.cameraX, layout);
+      const radius = (r.startR + (r.endR - r.startR) * ease) * layout.worldScale;
+      ctx.globalAlpha = (1 - t) * 0.85;
+      ctx.strokeStyle = r.color;
+      ctx.lineWidth = Math.max(1, r.lineWidth * (1 - t * 0.6));
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, radius, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    for (const p of state.particles.particles) {
+      if (!p.active || p.space !== 'world') continue;
+      const t = p.age / p.maxAge;
+      const alpha = Math.max(0, 1 - t);
+      const pos = worldToScreen(p.x, p.y, state.cameraX, layout);
+      const sz = p.size * layout.worldScale * (1 - t * 0.45);
+      ctx.save();
+      ctx.translate(pos.x, pos.y);
+      ctx.rotate(p.angle);
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = p.color;
+      if (p.kind === 'shard') {
+        ctx.beginPath();
+        ctx.moveTo(0, -sz);
+        ctx.lineTo(sz * 0.65, 0);
+        ctx.lineTo(0, sz);
+        ctx.lineTo(-sz * 0.65, 0);
+        ctx.closePath();
+        ctx.fill();
+      } else if (p.kind === 'fragment') {
+        ctx.fillRect(-sz * 0.8, -sz * 0.35, sz * 1.6, sz * 0.7);
+      } else {
+        ctx.beginPath();
+        ctx.arc(0, 0, Math.max(1.2, sz * 0.6), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // Pooled golden/cyan ribbon stardust flecks (Image 1 bioluminescent shimmer)
+    const stardust = state.particles.ribbonStardust;
+    if (stardust && stardust.length > 0) {
+      for (const sd of stardust) {
+        if (!sd.active) continue;
+        const t = sd.age / sd.maxAge;
+        const env = t < 0.16 ? t / 0.16 : 1 - (t - 0.16) / 0.84;
+        const twinkle = 0.55 + 0.45 * Math.sin(state.simTimeS * 8 + sd.twinklePhase);
+        const alpha = Math.max(0, env * twinkle * 0.92);
+        const pos = worldToScreen(sd.x, sd.y, state.cameraX, layout);
+        const sz = sd.size * layout.worldScale * (0.75 + 0.25 * (1 - t));
+
+        if (this.sprites) {
+          ctx.globalAlpha = alpha * 0.48;
+          const halo = sz * 4.2;
+          const orbSprite =
+            sd.color === '#FFD670' || sd.color === '#FFF5D1' || sd.color === '#FFF8E2'
+              ? this.sprites.goldBokehOrb
+              : this.sprites.bokehOrb;
+          ctx.drawImage(orbSprite, pos.x - halo, pos.y - halo, halo * 2, halo * 2);
+        }
+
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = sd.color;
+        if (sd.isCross) {
+          const r = sz * 1.45;
+          const c = r * 0.22;
+          ctx.beginPath();
+          ctx.moveTo(pos.x, pos.y - r);
+          ctx.quadraticCurveTo(pos.x + c, pos.y - c, pos.x + r, pos.y);
+          ctx.quadraticCurveTo(pos.x + c, pos.y + c, pos.x, pos.y + r);
+          ctx.quadraticCurveTo(pos.x - c, pos.y + c, pos.x - r, pos.y);
+          ctx.quadraticCurveTo(pos.x - c, pos.y - c, pos.x, pos.y - r);
+          ctx.closePath();
+          ctx.fill();
+        } else {
+          ctx.beginPath();
+          ctx.arc(pos.x, pos.y, Math.max(1, sz * 0.55), 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+    ctx.restore();
+  }
+
+  private drawFloatingTexts(
+    ctx: CanvasRenderingContext2D,
+    layout: LayoutMetrics,
+    state: RenderState,
+  ): void {
+    const texts = state.particles.floatingTexts;
+    let hasActive = false;
+    for (const f of texts) {
+      if (f.active) {
+        hasActive = true;
+        break;
+      }
+    }
+    if (!hasActive) return;
+
+    const fontPx = Math.max(14, Math.round(22 * layout.worldScale));
+    ctx.save();
+    ctx.font = `800 ${fontPx}px system-ui, -apple-system, sans-serif`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    for (const f of texts) {
+      if (!f.active) continue;
+      const t = f.age / f.maxAge;
+      const pop = t < 0.2 ? 0.7 + (t / 0.2) * 0.4 : 1.1 - (t - 0.2) * 0.12;
+      const alpha = Math.max(0, 1 - Math.pow(t, 1.8));
+      const pos = worldToScreen(f.x, f.y, state.cameraX, layout);
+      ctx.save();
+      ctx.translate(pos.x, pos.y);
+      ctx.scale(pop, pop);
+      ctx.globalAlpha = alpha;
+      ctx.lineWidth = Math.max(2.5, fontPx * 0.2);
+      ctx.strokeStyle = 'rgba(5, 16, 28, 0.75)';
+      ctx.strokeText(f.text, 0, 0);
+      ctx.fillStyle = f.color;
+      ctx.fillText(f.text, 0, 0);
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  private drawScreenConfetti(
+    ctx: CanvasRenderingContext2D,
+    stageRect: Rect,
+    state: RenderState,
+  ): void {
+    let any = false;
+    for (const p of state.particles.particles) {
+      if (p.active && p.space === 'screen') {
+        any = true;
+        break;
+      }
+    }
+    if (!any) return;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(stageRect.x, stageRect.y, stageRect.w, stageRect.h);
+    ctx.clip();
+
+    for (const p of state.particles.particles) {
+      if (!p.active || p.space !== 'screen') continue;
+      const t = p.age / p.maxAge;
+      const alpha = t > 0.75 ? (1 - t) / 0.25 : 1;
+      const flutter = Math.cos(p.tilt);
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.angle);
+      ctx.scale(1, Math.max(0.24, Math.abs(flutter)));
+      ctx.globalAlpha = Math.max(0, alpha);
+      ctx.fillStyle = p.color;
+      ctx.fillRect(-p.size * 0.75, -p.size * 0.34, p.size * 1.5, p.size * 0.68);
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  private drawCursorEcho(
+    ctx: CanvasRenderingContext2D,
+    layout: LayoutMetrics,
+    state: RenderState,
+    palette: DimensionPalette,
+  ): void {
+    const echo = state.cursorEcho;
+    if (!echo) return;
+    const pos = worldToScreen(echo.worldX, echo.worldY, state.cameraX, layout);
+    const r = Math.max(5, (echo.drawing ? 10 : 13) * layout.worldScale);
+
+    ctx.save();
+    if (echo.drawing && state.strokeInkRemaining > 0.01) {
+      // Subtle translucent track + bioluminescent radial ink-reserve arc showing discrete stroke length
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, r, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = palette.ribbonShimmer;
+      ctx.lineWidth = 2.4;
+      ctx.lineCap = 'round';
+      ctx.globalAlpha = 0.95;
+      ctx.beginPath();
+      ctx.arc(
+        pos.x,
+        pos.y,
+        r,
+        -Math.PI * 0.5,
+        -Math.PI * 0.5 + Math.PI * 2 * Math.max(0, Math.min(1, state.strokeInkRemaining)),
+      );
+      ctx.stroke();
+    } else {
+      ctx.strokeStyle = palette.ribbonPrimary;
+      ctx.lineWidth = 1.5;
+      ctx.globalAlpha = 0.58;
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = palette.ribbonGlow;
+    ctx.globalAlpha = echo.drawing ? 0.95 : 0.65;
+    ctx.beginPath();
+    ctx.arc(pos.x, pos.y, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  private drawTelegraphs(
+    ctx: CanvasRenderingContext2D,
+    layout: LayoutMetrics,
+    state: RenderState,
+    palette: DimensionPalette,
+  ): void {
+    const rightEdgeWorld = state.cameraX + TUNING.WORLD_WIDTH;
+    const leadDist = TUNING.BASE_VX * TUNING.TELEGRAPH_LEAD_S;
+
+    for (const h of state.hazards) {
+      const distAhead = h.x - h.width * 0.5 - rightEdgeWorld;
+      const effLead = leadDist + Math.max(0, -h.vx) * TUNING.TELEGRAPH_LEAD_S;
+      if (distAhead <= 0 || distAhead > effLead) continue;
+
+      const urgency = 1 - distAhead / effLead;
+      const sx = layout.playfield.x + layout.playfield.w - 16;
+      const sy = layout.playfield.y + h.y * layout.worldScale;
+      const sz = 7.5 + urgency * 6;
+      const flash = 0.68 + 0.32 * Math.sin(state.simTimeS * 16);
+
+      ctx.save();
+      ctx.translate(sx, sy);
+      ctx.globalAlpha = flash;
+      ctx.fillStyle = state.dimensionId === 1 ? '#FF3B5C' : palette.telegraphColor;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(sz * 0.65, 0);
+      ctx.lineTo(-sz * 0.65, -sz * 0.65);
+      ctx.lineTo(-sz * 0.65, sz * 0.65);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  private drawReadySkyTitle(
+    ctx: CanvasRenderingContext2D,
+    layout: LayoutMetrics,
+    state: RenderState,
+    palette: DimensionPalette,
+  ): void {
+    const { playfield } = layout;
+    const cx = playfield.x + playfield.w * 0.5;
+    const cy = playfield.y + playfield.h * 0.24;
+    const maxW = playfield.w * 0.84;
+
+    const titlePx = Math.max(16, Math.min(34, Math.round(playfield.w * 0.082)));
+    const kickerPx = Math.max(10, Math.min(14, Math.round(playfield.w * 0.032)));
+    const subPx = Math.max(10, Math.min(14, Math.round(playfield.w * 0.033)));
+
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    ctx.fillStyle = palette.ribbonGlow;
+    ctx.font = `700 ${kickerPx}px system-ui, -apple-system, sans-serif`;
+    ctx.fillText(`DIMENSION ${state.dimensionId === 1 ? 'I' : 'II'}`, cx, cy - titlePx * 0.92, maxW);
+
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = Math.max(3, titlePx * 0.16);
+    ctx.strokeStyle = 'rgba(5, 14, 24, 0.72)';
+    ctx.font = `900 ${titlePx}px system-ui, -apple-system, sans-serif`;
+    const nameUpper = palette.name.toUpperCase();
+    ctx.strokeText(nameUpper, cx, cy, maxW);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillText(nameUpper, cx, cy, maxW);
+
+    ctx.fillStyle = 'rgba(232, 248, 255, 0.86)';
+    ctx.font = `600 ${subPx}px system-ui, -apple-system, sans-serif`;
+    ctx.fillText('Draw below to surf the glow', cx, cy + titlePx * 0.86, maxW);
+    ctx.restore();
+  }
+
+  /**
+   * Bottom-Horizon Progress Bar tucked cleanly against the horizon strip so low-altitude
+   * catch ribbons down to PAD_MAP_Y_MAX=964 stay visually clear. Features glowing 25%/50%/75% milestone pips.
+   */
+  private drawProgressBar(
+    ctx: CanvasRenderingContext2D,
+    layout: LayoutMetrics,
+    state: RenderState,
+    _palette: DimensionPalette,
+  ): void {
+    const labelPx = Math.max(9, Math.min(12, Math.round(layout.playfield.w * 0.032)));
+    const sideReserve = Math.max(38, Math.round(labelPx * 3.8));
+    const barW = Math.max(56, Math.min(layout.playfield.w - sideReserve * 2, 300));
+    const barH = 6;
+    const barX = layout.playfield.x + (layout.playfield.w - barW) * 0.5;
+    const barY = layout.playfield.y + layout.playfield.h - 13;
+    const progress = Math.max(0, Math.min(1, state.currentDistanceM / TUNING.LEVEL_LENGTH_M));
+    const pbFrac = Math.max(0, Math.min(1, state.pbDistanceM / TUNING.LEVEL_LENGTH_M));
+
+    ctx.save();
+
+    ctx.font = `800 ${labelPx}px system-ui, -apple-system, sans-serif`;
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(4, 10, 22, 0.86)';
+
+    const labelY = barY + barH * 0.5;
+    ctx.textAlign = 'right';
+    ctx.strokeText('0m', barX - 7, labelY);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillText('0m', barX - 7, labelY);
+
+    ctx.textAlign = 'left';
+    const endLabel = `${TUNING.LEVEL_LENGTH_M}m`;
+    ctx.strokeText(endLabel, barX + barW + 7, labelY);
+    ctx.fillText(endLabel, barX + barW + 7, labelY);
+
+    // Track capsule (crisp dark cosmic track for clean contrast over velvety midnight sky)
+    ctx.fillStyle = 'rgba(4, 10, 22, 0.76)';
+    ctx.strokeStyle = 'rgba(176, 232, 255, 0.58)';
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.roundRect(barX, barY, barW, barH, 4);
+    ctx.fill();
+    ctx.stroke();
+
+    // Vivid bioluminescent progress fill
+    const fillW = Math.max(4, barW * progress);
+    const fillGrad = ctx.createLinearGradient(barX, barY, barX + barW, barY);
+    if (state.dimensionId === 1) {
+      fillGrad.addColorStop(0, '#52D8FF');
+      fillGrad.addColorStop(1, '#58FFA8');
+    } else {
+      fillGrad.addColorStop(0, '#FFD670');
+      fillGrad.addColorStop(1, '#E6A8FF');
+    }
+    ctx.fillStyle = fillGrad;
+    ctx.beginPath();
+    ctx.roundRect(barX, barY, fillW, barH, 4);
+    ctx.fill();
+
+    // Glowing 25% / 50% / 75% milestone diamonds (D012 Supersonic micro-reward progression)
+    const midY = barY + barH * 0.5;
+    for (const frac of [0.25, 0.5, 0.75] as const) {
+      const mx = barX + barW * frac;
+      const reached = progress >= frac;
+      const r = reached ? 4.2 : 2.8;
+      ctx.save();
+      if (reached) {
+        ctx.shadowColor = '#FFFFFF';
+        ctx.shadowBlur = 8;
+        ctx.fillStyle = '#FFFFFF';
+      } else {
+        ctx.fillStyle = 'rgba(200, 232, 255, 0.42)';
+      }
+      ctx.beginPath();
+      ctx.moveTo(mx, midY - r);
+      ctx.lineTo(mx + r, midY);
+      ctx.lineTo(mx, midY + r);
+      ctx.lineTo(mx - r, midY);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Golden 3-point crown at Personal Best position
+    if (pbFrac > 0.01) {
+      this.drawGoldenCrown(ctx, barX + barW * pbFrac, barY + 2, 18);
+    }
+
+    // Crisp white/cyan location teardrop pin at live distance
+    this.drawLocationPin(ctx, barX + barW * progress, barY + 2, state.dimensionId);
+
+    ctx.restore();
+  }
+
+  private drawLocationPin(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    tipY: number,
+    dimensionId: 1 | 2,
+  ): void {
+    ctx.save();
+    ctx.translate(x, tipY);
+    const r = 7;
+    const cy = -13;
+
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.35)';
+    ctx.shadowBlur = 4;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.strokeStyle = '#1D94B8';
+    ctx.lineWidth = 1.4;
+
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.bezierCurveTo(-r * 0.95, -6, -r, cy - 2, 0, cy - r);
+    ctx.bezierCurveTo(r, cy - 2, r * 0.95, -6, 0, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = dimensionId === 1 ? '#29D4FF' : '#4EE8C8';
+    ctx.beginPath();
+    ctx.arc(0, cy - 1, r * 0.44, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  private drawGoldenCrown(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    baseY: number,
+    size: number,
+  ): void {
+    const hw = size * 0.5;
+    const h = size * 0.72;
+    ctx.save();
+    ctx.translate(x, baseY);
+
+    const goldGrad = ctx.createLinearGradient(0, -h, 0, 0);
+    goldGrad.addColorStop(0, '#FFF199');
+    goldGrad.addColorStop(0.55, '#FFC226');
+    goldGrad.addColorStop(1, '#D9820B');
+
+    ctx.fillStyle = goldGrad;
+    ctx.strokeStyle = '#6E3B00';
+    ctx.lineWidth = 1.4;
+    ctx.lineJoin = 'round';
+
+    ctx.beginPath();
+    ctx.moveTo(-hw * 0.88, 0);
+    ctx.lineTo(-hw, -h * 0.82);
+    ctx.lineTo(-hw * 0.42, -h * 0.38);
+    ctx.lineTo(0, -h);
+    ctx.lineTo(hw * 0.42, -h * 0.38);
+    ctx.lineTo(hw, -h * 0.82);
+    ctx.lineTo(hw * 0.88, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Jewel dot + crown tip glints
+    ctx.fillStyle = '#FF426E';
+    ctx.beginPath();
+    ctx.arc(0, -h * 0.28, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#FFF5B8';
+    for (const [gx, gy] of [
+      [-hw, -h * 0.82],
+      [0, -h],
+      [hw, -h * 0.82],
+    ]) {
+      ctx.beginPath();
+      ctx.arc(gx, gy, 1.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  private drawPad(
+    ctx: CanvasRenderingContext2D,
+    layout: LayoutMetrics,
+    stageRect: Rect,
+    state: RenderState,
+    palette: DimensionPalette,
+  ): void {
+    const { padSlot, padActive } = layout;
+
+    ctx.save();
+    // Hard clip to padSlot so pad text/trails never bleed into the playfield
+    ctx.beginPath();
+    ctx.rect(padSlot.x, padSlot.y, padSlot.w, padSlot.h);
+    ctx.clip();
+
+    // Translucent outer pad shelf
+    ctx.fillStyle =
+      state.dimensionId === 1 ? 'rgba(3, 9, 20, 0.84)' : 'rgba(10, 4, 24, 0.86)';
+    ctx.fillRect(padSlot.x, padSlot.y, padSlot.w, padSlot.h);
+
+    // Bold dimensional horizon bar separating playfield from bottom drawing pad
+    const isBottomPad = padSlot.y >= layout.playfield.y + layout.playfield.h - 2;
+    if (isBottomPad) {
+      const gapAbovePad = Math.max(4, padActive.y - padSlot.y - 1.5);
+      const barH = Math.max(4, Math.min(7, gapAbovePad));
+      const hx = stageRect.x;
+      const hw = stageRect.w;
+      const horizonColor = state.dimensionId === 1 ? '#297299' : '#8C3B88';
+      const horizonTop = state.dimensionId === 1 ? '#64D9FF' : '#E6A8FF';
+      const horizonBot = state.dimensionId === 1 ? '#0E2D45' : '#331147';
+
+      ctx.fillStyle = horizonColor;
+      ctx.fillRect(hx, padSlot.y, hw, barH);
+      ctx.fillStyle = horizonTop;
+      ctx.fillRect(hx, padSlot.y, hw, 1.5);
+      ctx.fillStyle = horizonBot;
+      ctx.fillRect(hx, padSlot.y + barH - 1.5, hw, 1.5);
+    } else {
+      ctx.strokeStyle = palette.ribbonGlow;
+      ctx.lineWidth = 2;
+      ctx.globalAlpha = 0.75;
+      ctx.strokeRect(padSlot.x + 1, padSlot.y + 1, padSlot.w - 2, padSlot.h - 2);
+      ctx.globalAlpha = 1;
+    }
+
+    // Rounded translucent midnight glass pad frame
+    const padFill = ctx.createLinearGradient(
+      padActive.x,
+      padActive.y,
+      padActive.x,
+      padActive.y + padActive.h,
+    );
+    if (state.dimensionId === 1) {
+      padFill.addColorStop(0, 'rgba(10, 26, 48, 0.76)');
+      padFill.addColorStop(1, 'rgba(6, 16, 32, 0.88)');
+    } else {
+      padFill.addColorStop(0, 'rgba(26, 12, 48, 0.78)');
+      padFill.addColorStop(1, 'rgba(15, 7, 30, 0.88)');
+    }
+    ctx.fillStyle = padFill;
+    ctx.strokeStyle =
+      state.dimensionId === 1 ? 'rgba(118, 222, 255, 0.42)' : 'rgba(230, 168, 255, 0.42)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(padActive.x, padActive.y, padActive.w, padActive.h, 12);
+    ctx.fill();
+    ctx.stroke();
+
+    // Clip interior pad effects strictly to rounded glass deck
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(padActive.x, padActive.y, padActive.w, padActive.h, 12);
+    ctx.clip();
+
+    // Subtle top specular inner sheen
+    const sheenGrad = ctx.createLinearGradient(0, padActive.y, 0, padActive.y + padActive.h * 0.24);
+    sheenGrad.addColorStop(0, 'rgba(255, 255, 255, 0.11)');
+    sheenGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = sheenGrad;
+    ctx.fillRect(padActive.x, padActive.y, padActive.w, padActive.h * 0.24);
+
+    // Subtle reference grid dots
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
+    for (let gx = 1; gx <= 3; gx++) {
+      for (let gy = 1; gy <= 3; gy++) {
+        const dx = padActive.x + (padActive.w * gx) / 4;
+        const dy = padActive.y + (padActive.h * gy) / 4;
+        ctx.beginPath();
+        ctx.arc(dx, dy, 1.3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Soft glowing white bokeh sparkles drifting around the finger/cursor inside the pad
+    this.drawPadBokehSparkles(ctx, state);
+
+    // Calligraphic tapered golden-cream & luminous brush streak following recent padInk points
+    if (state.padInk.length >= 2) {
+      this.drawPadCalligraphicInk(ctx, state.padInk, palette.ribbonGlow, palette.ribbonPrimary);
+    }
+
+    // Ready state: animated dashed sweeping U-curve + orbiting white orb + clear caption
+    if (state.phase === 'ready') {
+      const p0x = padActive.x + padActive.w * 0.16;
+      const p0y = padActive.y + padActive.h * 0.34;
+      const cpx = padActive.x + padActive.w * 0.5;
+      const cpy = padActive.y + padActive.h * 0.92;
+      const p1x = padActive.x + padActive.w * 0.84;
+      const p1y = padActive.y + padActive.h * 0.34;
+
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+      ctx.lineWidth = 2.6;
+      ctx.lineCap = 'round';
+      ctx.setLineDash([8, 8]);
+      ctx.lineDashOffset = -state.simTimeS * 28;
+      ctx.beginPath();
+      ctx.moveTo(p0x, p0y);
+      ctx.quadraticCurveTo(cpx, cpy, p1x, p1y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Orbiting pointer orb tracing the sweeping curve
+      const t = (state.simTimeS * 0.65) % 1;
+      const mt = 1 - t;
+      const ox = mt * mt * p0x + 2 * mt * t * cpx + t * t * p1x;
+      const oy = mt * mt * p0y + 2 * mt * t * cpy + t * t * p1y;
+
+      if (this.sprites) {
+        ctx.globalAlpha = 0.8;
+        ctx.drawImage(this.sprites.bokehOrb, ox - 16, oy - 16, 32, 32);
+      }
+      ctx.globalAlpha = 0.96;
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(ox, oy, 5.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+
+    // Live cursor echo inside pad
+    if (state.cursorEcho && (state.phase === 'playing' || state.phase === 'ready')) {
+      if (this.sprites && state.cursorEcho.drawing) {
+        ctx.globalAlpha = 0.65;
+        ctx.drawImage(
+          this.sprites.bokehOrb,
+          state.cursorEcho.padX - 18,
+          state.cursorEcho.padY - 18,
+          36,
+          36,
+        );
+      }
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = state.cursorEcho.drawing ? '#FFFFFF' : 'rgba(255,255,255,0.62)';
+      ctx.beginPath();
+      ctx.arc(
+        state.cursorEcho.padX,
+        state.cursorEcho.padY,
+        state.cursorEcho.drawing ? 5 : 3.5,
+        0,
+        Math.PI * 2,
+      );
+      ctx.fill();
+    }
+
+    ctx.restore(); // end rounded glass clip
+
+    // Strictly bounded pad typography
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const cx = padActive.x + padActive.w * 0.5;
+    const cy = padActive.y + padActive.h * 0.5;
+    const maxTextW = Math.max(80, padActive.w - 22);
+
+    if (state.phase === 'ready') {
+      const capSize = Math.max(11, Math.min(15, Math.floor(padActive.w * 0.055)));
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = `800 ${capSize}px system-ui, -apple-system, sans-serif`;
+      ctx.fillText('SWOOP HERE TO SURF', cx, padActive.y + padActive.h * 0.82, maxTextW);
+    } else if (state.phase === 'dead' || state.phase === 'dying') {
+      const retrySize = Math.max(15, Math.min(22, Math.floor(padActive.w * 0.075)));
+      ctx.fillStyle = state.retryArmed ? '#FFFFFF' : 'rgba(255, 255, 255, 0.38)';
+      ctx.font = `800 ${retrySize}px system-ui, -apple-system, sans-serif`;
+      ctx.fillText(state.retryArmed ? 'TAP TO RESTART' : '…', cx, cy, maxTextW);
+    }
+
+    ctx.restore();
+  }
+
+  private drawPadBokehSparkles(ctx: CanvasRenderingContext2D, state: RenderState): void {
+    const sparkles = state.particles.padSparkles;
+    if (sparkles.length === 0) return;
+
+    ctx.save();
+    for (const s of sparkles) {
+      if (!s.active) continue;
+      const t = s.age / s.maxAge;
+      const env = t < 0.15 ? t / 0.15 : 1 - (t - 0.15) / 0.85;
+      const alpha = Math.max(0, s.alpha * env);
+      const r = s.radius * (0.75 + 0.35 * (1 - t));
+      ctx.globalAlpha = alpha;
+      if (this.sprites) {
+        ctx.drawImage(this.sprites.bokehOrb, s.x - r, s.y - r, r * 2, r * 2);
+      } else {
+        ctx.fillStyle = '#FFFFFF';
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, r * 0.45, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
+  private drawPadCalligraphicInk(
+    ctx: CanvasRenderingContext2D,
+    ink: readonly PadInkSample[],
+    glowColor: string,
+    coreColor: string,
+  ): void {
+    const n = ink.length;
+    if (n < 2) return;
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    // Outer subtle mist glow pass
+    for (let i = 1; i < n; i++) {
+      const a = ink[i - 1];
+      const b = ink[i];
+      const life = Math.max(0, 1 - b.age / 0.55);
+      const frac = i / n;
+      ctx.globalAlpha = life * frac * 0.42;
+      ctx.strokeStyle = glowColor;
+      ctx.lineWidth = Math.max(2, (1.8 + frac * 7.2) * life);
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+    }
+
+    // Crisp tapered luminous golden-ivory calligraphic core
+    for (let i = 1; i < n; i++) {
+      const a = ink[i - 1];
+      const b = ink[i];
+      const life = Math.max(0, 1 - b.age / 0.55);
+      const frac = i / n;
+      ctx.globalAlpha = life * (0.3 + 0.7 * frac);
+      ctx.strokeStyle = coreColor;
+      ctx.lineWidth = Math.max(1, (0.9 + frac * 4.2) * life);
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+}

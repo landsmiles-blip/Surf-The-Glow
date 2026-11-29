@@ -1,0 +1,726 @@
+import { TUNING } from '../tuning.ts';
+import { distPointToSegmentSq } from './ribbon.ts';
+import type {
+  ContactEvent,
+  Hazard,
+  PortalState,
+  ResonanceShard,
+  RibbonSegment,
+  StepResult,
+  TravelerState,
+} from './types.ts';
+
+const R_SUM = TUNING.TRAVELER_RADIUS + TUNING.RIBBON_RADIUS; // 20.5u
+const R_SUM_SQ = R_SUM * R_SUM;
+
+export interface SweptHit {
+  hit: boolean;
+  t: number; // [0, 1]
+  nx: number;
+  ny: number;
+  cx: number;
+  cy: number;
+  penetration: number;
+}
+
+function solveQuadMinT(a: number, b: number, c: number): number | null {
+  if (Math.abs(a) < 1e-10) {
+    if (Math.abs(b) < 1e-10) return null;
+    const t = -c / b;
+    return t >= 0 && t <= 1 ? t : null;
+  }
+  const disc = b * b - 4 * a * c;
+  if (disc < 0) return null;
+  const sqrtD = Math.sqrt(disc);
+  const t1 = (-b - sqrtD) / (2 * a);
+  if (t1 >= 0 && t1 <= 1) return t1;
+  const t2 = (-b + sqrtD) / (2 * a);
+  if (t2 >= 0 && t2 <= 1) return t2;
+  return null;
+}
+
+/**
+ * Exact continuous swept circle (p0 -> p1) vs. static capsule (A-B, radius R).
+ * Guarantees zero tunneling at any velocity.
+ */
+export function sweepCircleCapsule(
+  p0x: number,
+  p0y: number,
+  p1x: number,
+  p1y: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  radius: number = R_SUM,
+): SweptHit | null {
+  const rSq = radius * radius;
+  // 1. Check initial overlap at t = 0
+  const init = distPointToSegmentSq(p0x, p0y, ax, ay, bx, by);
+  if (init.distSq < rSq) {
+    const dist = Math.sqrt(init.distSq);
+    let nx: number;
+    let ny: number;
+    if (dist > 1e-7) {
+      nx = (p0x - init.cx) / dist;
+      ny = (p0y - init.cy) / dist;
+    } else {
+      // Degenerate exact center overlap: orient normal perpendicular to segment, upward bias
+      const sx = bx - ax;
+      const sy = by - ay;
+      const sLen = Math.hypot(sx, sy) || 1;
+      nx = -sy / sLen;
+      ny = sx / sLen;
+      if (ny > 0) {
+        nx = -nx;
+        ny = -ny;
+      }
+    }
+    return {
+      hit: true,
+      t: 0,
+      nx,
+      ny,
+      cx: init.cx,
+      cy: init.cy,
+      penetration: radius - dist,
+    };
+  }
+
+  const vx = p1x - p0x;
+  const vy = p1y - p0y;
+  const vLenSq = vx * vx + vy * vy;
+  if (vLenSq < 1e-12) return null;
+
+  // Fast AABB rejection
+  const minX = Math.min(p0x, p1x) - radius;
+  const maxX = Math.max(p0x, p1x) + radius;
+  const minY = Math.min(p0y, p1y) - radius;
+  const maxY = Math.max(p0y, p1y) + radius;
+  if (
+    Math.max(ax, bx) < minX ||
+    Math.min(ax, bx) > maxX ||
+    Math.max(ay, by) < minY ||
+    Math.min(ay, by) > maxY
+  ) {
+    return null;
+  }
+
+  let bestT = Infinity;
+
+  // 2. Infinite cylinder around line AB, clipped to u in [0, 1]
+  const sx = bx - ax;
+  const sy = by - ay;
+  const sLenSq = sx * sx + sy * sy;
+  if (sLenSq > 1e-9) {
+    const invSLen = 1 / Math.sqrt(sLenSq);
+    // Unit normal to segment AB
+    const unx = -sy * invSLen;
+    const uny = sx * invSLen;
+    const d0 = (p0x - ax) * unx + (p0y - ay) * uny;
+    const dv = vx * unx + vy * uny;
+    // Solve (d0 + t*dv)^2 = radius^2
+    if (Math.abs(dv) > 1e-10) {
+      for (const sign of [-1, 1]) {
+        const t = (sign * radius - d0) / dv;
+        if (t >= 0 && t <= 1 && t < bestT) {
+          const hitX = p0x + vx * t;
+          const hitY = p0y + vy * t;
+          const u = ((hitX - ax) * sx + (hitY - ay) * sy) / sLenSq;
+          if (u >= 0 && u <= 1) {
+            // Ensure approaching
+            const curD = d0 + dv * t;
+            if (curD * dv < 0) {
+              bestT = t;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // 3. Endpoint circles A and B
+  for (const [ex, ey] of [
+    [ax, ay],
+    [bx, by],
+  ] as const) {
+    const ox = p0x - ex;
+    const oy = p0y - ey;
+    const a = vLenSq;
+    const b = 2 * (ox * vx + oy * vy);
+    const c = ox * ox + oy * oy - rSq;
+    if (b < 0) {
+      const t = solveQuadMinT(a, b, c);
+      if (t !== null && t < bestT) {
+        bestT = t;
+      }
+    }
+  }
+
+  if (!Number.isFinite(bestT)) return null;
+
+  const hitX = p0x + vx * bestT;
+  const hitY = p0y + vy * bestT;
+  const closest = distPointToSegmentSq(hitX, hitY, ax, ay, bx, by);
+  const dist = Math.sqrt(closest.distSq) || 1;
+  const nx = (hitX - closest.cx) / dist;
+  const ny = (hitY - closest.cy) / dist;
+  return {
+    hit: true,
+    t: bestT,
+    nx,
+    ny,
+    cx: closest.cx,
+    cy: closest.cy,
+    penetration: Math.max(0, radius - dist),
+  };
+}
+
+function pointInLocalBox(
+  lx: number,
+  ly: number,
+  r: number,
+  bx: number,
+  by: number,
+  halfW: number,
+  halfH: number,
+): boolean {
+  const dx = lx - bx;
+  const dy = ly - by;
+  const clampedX = Math.max(-halfW, Math.min(halfW, dx));
+  const clampedY = Math.max(-halfH, Math.min(halfH, dy));
+  const ox = dx - clampedX;
+  const oy = dy - clampedY;
+  return ox * ox + oy * oy < r * r;
+}
+
+/** Check circle vs oriented box (used for Monoliths, Crystal Crosses, L-Shards & Twin Petals). */
+export function circleIntersectsOBB(
+  cx: number,
+  cy: number,
+  r: number,
+  bx: number,
+  by: number,
+  halfW: number,
+  halfH: number,
+  angle: number,
+): boolean {
+  const dx = cx - bx;
+  const dy = cy - by;
+  const cos = Math.cos(-angle);
+  const sin = Math.sin(-angle);
+  const lx = dx * cos - dy * sin;
+  const ly = dx * sin + dy * cos;
+  return pointInLocalBox(lx, ly, r, 0, 0, halfW, halfH);
+}
+
+/**
+ * Exact shape collision for all 5 HazardKind variants (with 2u visual rim forgiveness).
+ * - monolith: OBB (width x height)
+ * - l_shard: 2 perpendicular OBBs (left vertical stem + bottom foot, arm = width * 0.44)
+ * - orb: circular projectile (collider radius = width * 0.46)
+ * - crystal_cross: 2 perpendicular rotating OBB arms (width length x height thickness)
+ * - twin_petal: symmetric double-blade diagonal prism (2 angled OBBs at +-30 deg)
+ */
+export function circleIntersectsHazard(
+  cx: number,
+  cy: number,
+  r: number,
+  h: Hazard,
+): boolean {
+  // Slight forgiveness (2u) so visual rim never feels unfairly wider than hitbox
+  const effR = Math.max(4, r - TUNING.HAZARD_HITBOX_FORGIVENESS_U);
+
+  switch (h.kind) {
+    case 'monolith':
+      return circleIntersectsOBB(
+        cx,
+        cy,
+        effR,
+        h.x,
+        h.y,
+        h.width * 0.5,
+        h.height * 0.5,
+        h.angle,
+      );
+
+    case 'orb': {
+      const orbR = h.width * TUNING.ORB_RADIUS_RATIO;
+      const dx = cx - h.x;
+      const dy = cy - h.y;
+      const sumR = effR + orbR;
+      return dx * dx + dy * dy < sumR * sumR;
+    }
+
+    case 'l_shard': {
+      const arm = h.width * TUNING.L_SHARD_ARM_RATIO;
+      const halfW = h.width * 0.5;
+      const halfH = h.height * 0.5;
+      const dx = cx - h.x;
+      const dy = cy - h.y;
+      const cos = Math.cos(-h.angle);
+      const sin = Math.sin(-h.angle);
+      const lx = dx * cos - dy * sin;
+      const ly = dx * sin + dy * cos;
+      return (
+        pointInLocalBox(lx, ly, effR, -halfW + arm * 0.5, 0, arm * 0.5, halfH) ||
+        pointInLocalBox(lx, ly, effR, 0, halfH - arm * 0.5, halfW, arm * 0.5)
+      );
+    }
+
+    case 'crystal_cross':
+      return (
+        circleIntersectsOBB(
+          cx,
+          cy,
+          effR,
+          h.x,
+          h.y,
+          h.width * 0.5,
+          h.height * 0.5,
+          h.angle,
+        ) ||
+        circleIntersectsOBB(
+          cx,
+          cy,
+          effR,
+          h.x,
+          h.y,
+          h.height * 0.5,
+          h.width * 0.5,
+          h.angle,
+        )
+      );
+
+    case 'twin_petal': {
+      const spread = TUNING.TWIN_PETAL_HALF_ANGLE_RAD;
+      return (
+        circleIntersectsOBB(
+          cx,
+          cy,
+          effR,
+          h.x,
+          h.y,
+          h.width * 0.5,
+          h.height * 0.5,
+          h.angle + spread,
+        ) ||
+        circleIntersectsOBB(
+          cx,
+          cy,
+          effR,
+          h.x,
+          h.y,
+          h.width * 0.5,
+          h.height * 0.5,
+          h.angle - spread,
+        )
+      );
+    }
+  }
+}
+
+export interface StepOptions {
+  /** Maintain cruising BASE_VX during gameplay (disable in pure drop/rest physics unit tests) */
+  cruiseControl?: boolean;
+  /** Enforce ceiling/floor death boundaries */
+  checkBoundaries?: boolean;
+  /** Current simulation time in seconds */
+  simTimeS?: number;
+}
+
+/**
+ * Single fixed physics substep (dt = 1/120s) implementing C1 invariants:
+ * - Raw capsule segments only, ignoring ghost segments
+ * - Swept circle-vs-capsule CCD + single deepest blended-normal contact resolution
+ * - Restitution (0.24) only when impact normal speed > 60 u/s; resting contact below 60 u/s
+ * - Velocity clamp |v| <= 1400 u/s
+ * - Cosmetic spin omega = v_t / r
+ */
+export function stepPhysics(
+  traveler: TravelerState,
+  segments: readonly RibbonSegment[],
+  hazards: readonly Hazard[],
+  shards: readonly ResonanceShard[],
+  portal: PortalState | null,
+  dt: number = TUNING.FIXED_DT,
+  opts: StepOptions = {},
+): StepResult {
+  const cruiseControl = opts.cruiseControl ?? true;
+  const checkBoundaries = opts.checkBoundaries ?? true;
+  const simTimeS = opts.simTimeS ?? 0;
+
+  traveler.prevX = traveler.x;
+  traveler.prevY = traveler.y;
+  traveler.prevAngle = traveler.angle;
+
+  // 1. Update hazards (drift & rotation)
+  for (let i = 0; i < hazards.length; i++) {
+    const h = hazards[i];
+    h.x += h.vx * dt;
+    if (h.oscAmp > 0) {
+      h.y = h.baseY + Math.sin(simTimeS * h.oscFreq + h.oscPhase) * h.oscAmp;
+    } else {
+      h.y += h.vy * dt;
+    }
+    h.angle += h.angularSpeed * dt;
+  }
+
+  // 2. Apply gravity, optional portal magnetic pull, and gentle horizontal cruise regulation
+  traveler.vy += TUNING.GRAVITY * dt;
+
+  if (cruiseControl) {
+    const vxErr = TUNING.BASE_VX - traveler.vx;
+    traveler.vx += vxErr * TUNING.VX_CRUISE_STIFFNESS * dt;
+    if (traveler.vx < TUNING.MIN_VX) traveler.vx = TUNING.MIN_VX;
+    else if (traveler.vx > TUNING.MAX_VX) traveler.vx = TUNING.MAX_VX;
+  }
+
+  if (portal && !portal.entered) {
+    const pdx = portal.x - traveler.x;
+    const pdy = portal.y - traveler.y;
+    const pDist = Math.hypot(pdx, pdy);
+    if (pDist < portal.pullRadius && pDist > 1e-3) {
+      const pull = (1 - pDist / portal.pullRadius) * 1400;
+      traveler.vx += (pdx / pDist) * pull * dt;
+      traveler.vy += (pdy / pDist) * pull * dt;
+    }
+  }
+
+  // Velocity clamp |v| <= MAX_SPEED (1400 u/s)
+  const spdSq = traveler.vx * traveler.vx + traveler.vy * traveler.vy;
+  if (spdSq > TUNING.MAX_SPEED * TUNING.MAX_SPEED) {
+    const inv = TUNING.MAX_SPEED / Math.sqrt(spdSq);
+    traveler.vx *= inv;
+    traveler.vy *= inv;
+  }
+
+  const p0x = traveler.x;
+  const p0y = traveler.y;
+  const p1x = p0x + traveler.vx * dt;
+  const p1y = p0y + traveler.vy * dt;
+
+  // 3. Swept circle-vs-capsule contact detection (non-ghost segments only)
+  let earliestT = Infinity;
+  let primaryHit: { hit: SweptHit; seg: RibbonSegment } | null = null;
+  const t0Overlaps: { hit: SweptHit; seg: RibbonSegment }[] = [];
+
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i];
+    if (seg.ghost) continue;
+    const hit = sweepCircleCapsule(
+      p0x,
+      p0y,
+      p1x,
+      p1y,
+      seg.ax,
+      seg.ay,
+      seg.bx,
+      seg.by,
+      R_SUM,
+    );
+    if (!hit) continue;
+    if (hit.t === 0) {
+      t0Overlaps.push({ hit, seg });
+    }
+    if (
+      hit.t < earliestT ||
+      (hit.t === earliestT &&
+        primaryHit &&
+        hit.penetration > primaryHit.hit.penetration)
+    ) {
+      earliestT = hit.t;
+      primaryHit = { hit, seg };
+    }
+  }
+
+  let contactEvent: ContactEvent | null = null;
+  traveler.grounded = false;
+
+  if (primaryHit) {
+    const impactStrokeId = primaryHit.seg.strokeId;
+
+    // Move to earliest contact time
+    let nx = primaryHit.hit.nx;
+    let ny = primaryHit.hit.ny;
+    let cx = primaryHit.hit.cx;
+    let cy = primaryHit.hit.cy;
+
+    if (earliestT === 0 && t0Overlaps.length > 0) {
+      // Single deepest contact + blended normals across adjacent contacts on the same stroke
+      let deepest = t0Overlaps[0];
+      for (let i = 1; i < t0Overlaps.length; i++) {
+        if (t0Overlaps[i].hit.penetration > deepest.hit.penetration) {
+          deepest = t0Overlaps[i];
+        }
+      }
+      let sumNx = 0;
+      let sumNy = 0;
+      for (let i = 0; i < t0Overlaps.length; i++) {
+        const ov = t0Overlaps[i];
+        if (ov.seg.strokeId === deepest.seg.strokeId) {
+          const w = Math.max(0.05, ov.hit.penetration);
+          sumNx += ov.hit.nx * w;
+          sumNy += ov.hit.ny * w;
+          ov.seg.touched = true;
+        }
+      }
+      const nLen = Math.hypot(sumNx, sumNy);
+      if (nLen > 1e-6) {
+        nx = sumNx / nLen;
+        ny = sumNy / nLen;
+      } else {
+        nx = deepest.hit.nx;
+        ny = deepest.hit.ny;
+      }
+      cx = deepest.hit.cx;
+      cy = deepest.hit.cy;
+      // Depenetrate smoothly along blended normal
+      traveler.x = p0x + nx * deepest.hit.penetration;
+      traveler.y = p0y + ny * deepest.hit.penetration;
+    } else {
+      // Advance to swept TOI (minus tiny epsilon so we stay on the approach side)
+      const safeT = Math.max(0, earliestT - 1e-4);
+      traveler.x = p0x + (p1x - p0x) * safeT;
+      traveler.y = p0y + (p1y - p0y) * safeT;
+      primaryHit.seg.touched = true;
+
+      // Blend normals of any nearby segments on the same stroke at the contact point
+      let sumNx = nx;
+      let sumNy = ny;
+      let count = 1;
+      for (let i = 0; i < segments.length; i++) {
+        const seg = segments[i];
+        if (seg.ghost || seg.id === primaryHit.seg.id || seg.strokeId !== impactStrokeId) {
+          continue;
+        }
+        const d = distPointToSegmentSq(
+          traveler.x,
+          traveler.y,
+          seg.ax,
+          seg.ay,
+          seg.bx,
+          seg.by,
+        );
+        if (d.distSq < (R_SUM + 2) * (R_SUM + 2)) {
+          const dist = Math.sqrt(d.distSq) || 1;
+          sumNx += (traveler.x - d.cx) / dist;
+          sumNy += (traveler.y - d.cy) / dist;
+          seg.touched = true;
+          count++;
+        }
+      }
+      if (count > 1) {
+        const len = Math.hypot(sumNx, sumNy);
+        if (len > 1e-6) {
+          nx = sumNx / len;
+          ny = sumNy / len;
+        }
+      }
+    }
+
+    // Resolve velocity impulse (C1.3: restitution + upward whip-launch ONLY when impactSpeed > 60 u/s)
+    const vn = traveler.vx * nx + traveler.vy * ny;
+    let bounced = false;
+    let impactSpeed = 0;
+    if (vn < 0) {
+      impactSpeed = -vn;
+      const e =
+        impactSpeed > TUNING.RESTITUTION_SPEED_THRESHOLD
+          ? TUNING.RIBBON_RESTITUTION
+          : 0;
+      bounced = e > 0;
+      traveler.vx -= (1 + e) * vn * nx;
+      traveler.vy -= (1 + e) * vn * ny;
+
+      // D012 Upward whip-launch & ascending-ramp lip lift (strictly gated on non-ghost bounced top impacts!)
+      if (bounced && ny < -0.35) {
+        const segWhip = primaryHit.seg.whipVy ?? 0;
+        const whipBoost =
+          segWhip < -20
+            ? Math.min(TUNING.RIBBON_WHIP_TRANSFER_MAX, -segWhip * TUNING.RIBBON_WHIP_TRANSFER_K)
+            : 0;
+        // Ascending slope tangent (pointing up-right: ty < 0) gives crisp ramp-launch pop
+        let rTx = -ny;
+        let rTy = nx;
+        if (rTx < 0) {
+          rTx = -rTx;
+          rTy = -rTy;
+        }
+        const rampBoost =
+          rTy < -0.15
+            ? Math.min(TUNING.RIBBON_RAMP_LAUNCH_MAX, -rTy * 220)
+            : 0;
+        const totalLift = whipBoost + rampBoost;
+        if (totalLift > 0) {
+          traveler.vx += nx * totalLift * 0.35;
+          traveler.vy += ny * totalLift;
+        }
+      }
+    }
+
+    // Tangential forward assist along slope (C1.6): k * g * sin(theta), capped at FORWARD_ASSIST_CAP
+    // Forward tangent vector pointing generally in +X direction
+    let tx = -ny;
+    let ty = nx;
+    if (tx < 0) {
+      tx = -tx;
+      ty = -ty;
+    }
+    const sinTheta = ty; // downhill positive (+Y is down in canvas)
+    const assistAccel = Math.max(
+      -TUNING.FORWARD_ASSIST_CAP,
+      Math.min(
+        TUNING.FORWARD_ASSIST_CAP,
+        TUNING.FORWARD_ASSIST_K * TUNING.GRAVITY * sinTheta,
+      ),
+    );
+    traveler.vx += tx * assistAccel * dt;
+    traveler.vy += ty * assistAccel * dt;
+
+    // Advance remaining fraction of substep along resolved velocity
+    const remT = 1 - earliestT;
+    if (remT > 1e-4) {
+      traveler.x += traveler.vx * dt * remT;
+      traveler.y += traveler.vy * dt * remT;
+    }
+
+    // Post-move safety depenetration pass so resting ball stays flush on the surface
+    let maxPostPen = 0;
+    let postNx = 0;
+    let postNy = 0;
+    for (let i = 0; i < segments.length; i++) {
+      const seg = segments[i];
+      if (seg.ghost) continue;
+      const d = distPointToSegmentSq(
+        traveler.x,
+        traveler.y,
+        seg.ax,
+        seg.ay,
+        seg.bx,
+        seg.by,
+      );
+      if (d.distSq < R_SUM_SQ) {
+        const dist = Math.sqrt(d.distSq);
+        const pen = R_SUM - dist;
+        if (pen > maxPostPen && dist > 1e-7) {
+          maxPostPen = pen;
+          postNx = (traveler.x - d.cx) / dist;
+          postNy = (traveler.y - d.cy) / dist;
+        }
+      }
+    }
+    if (maxPostPen > 0) {
+      traveler.x += postNx * maxPostPen;
+      traveler.y += postNy * maxPostPen;
+      const pvn = traveler.vx * postNx + traveler.vy * postNy;
+      if (pvn < 0) {
+        traveler.vx -= pvn * postNx;
+        traveler.vy -= pvn * postNy;
+      }
+    }
+
+    // Re-clamp velocity after impulse
+    const postSpdSq = traveler.vx * traveler.vx + traveler.vy * traveler.vy;
+    if (postSpdSq > TUNING.MAX_SPEED * TUNING.MAX_SPEED) {
+      const inv = TUNING.MAX_SPEED / Math.sqrt(postSpdSq);
+      traveler.vx *= inv;
+      traveler.vy *= inv;
+    }
+
+    // Cosmetic spin & elastic squash
+    const vt = traveler.vx * tx + traveler.vy * ty;
+    traveler.omega = vt / TUNING.TRAVELER_RADIUS;
+    traveler.grounded = true;
+    traveler.lastContactTimeS = simTimeS;
+
+    if (bounced) {
+      const ratio = Math.min(1, impactSpeed / 520);
+      traveler.squash = Math.max(traveler.squash, TUNING.SQUASH_MAX * ratio);
+      traveler.squashNormalAngle = Math.atan2(ny, nx);
+    }
+
+    contactEvent = {
+      normalSpeed: impactSpeed,
+      nx,
+      ny,
+      x: cx,
+      y: cy,
+      strokeId: impactStrokeId,
+      bounced,
+    };
+  } else {
+    // Free flight
+    traveler.x = p1x;
+    traveler.y = p1y;
+    // Slight angular inertia decay in air
+    traveler.omega *= Math.pow(0.92, dt * 60);
+  }
+
+  // Advance cosmetic rotation & squash spring recovery (120ms damped decay)
+  traveler.angle += traveler.omega * dt;
+  if (traveler.squash > 1e-4) {
+    const decay = Math.exp(-dt / (TUNING.SQUASH_RECOVERY_MS / 1000 / 3));
+    traveler.squash *= decay;
+    if (traveler.squash < 1e-4) traveler.squash = 0;
+  }
+
+  // 4. Collect Resonance Shards
+  const collectedShards: ResonanceShard[] = [];
+  for (let i = 0; i < shards.length; i++) {
+    const s = shards[i];
+    if (s.collected) continue;
+    const dx = traveler.x - s.x;
+    const dy = traveler.y - s.y;
+    const hitR = TUNING.TRAVELER_RADIUS + s.radius;
+    if (dx * dx + dy * dy <= hitR * hitR) {
+      s.collected = true;
+      collectedShards.push(s);
+    }
+  }
+
+  // 5. Portal Entry check
+  let enteredPortal = false;
+  if (portal && !portal.entered) {
+    const inX = Math.abs(traveler.x - portal.x) <= TUNING.TRAVELER_RADIUS + 26;
+    const inY = Math.abs(traveler.y - portal.y) <= portal.height * 0.5 + TUNING.TRAVELER_RADIUS;
+    if (inX && inY) {
+      portal.entered = true;
+      enteredPortal = true;
+    }
+  }
+
+  // 6. Hazard & boundary checks (skipped once portal is entered)
+  let hitHazard: Hazard | null = null;
+  let boundaryDeath: 'ceiling' | 'floor' | null = null;
+
+  if (!enteredPortal) {
+    for (let i = 0; i < hazards.length; i++) {
+      const h = hazards[i];
+      const reach = Math.max(h.width, h.height) * 0.75 + TUNING.TRAVELER_RADIUS + 40;
+      if (Math.abs(h.x - traveler.x) > reach) {
+        continue;
+      }
+      if (circleIntersectsHazard(traveler.x, traveler.y, TUNING.TRAVELER_RADIUS, h)) {
+        hitHazard = h;
+        break;
+      }
+    }
+
+    if (!hitHazard && checkBoundaries) {
+      if (traveler.y < TUNING.PLAYFIELD_CEILING_Y) {
+        boundaryDeath = 'ceiling';
+      } else if (traveler.y > TUNING.PLAYFIELD_FLOOR_Y) {
+        boundaryDeath = 'floor';
+      }
+    }
+  }
+
+  return {
+    contact: contactEvent,
+    hitHazard,
+    collectedShards,
+    enteredPortal,
+    boundaryDeath,
+  };
+}

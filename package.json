@@ -1,0 +1,21 @@
+{
+  "name": "surf-the-glow",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 5173",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 127.0.0.1 --port 4173",
+    "test:h2": "tsx tests/h2-physics-fuzz.ts",
+    "test:h4": "node tests/h4-audio-storm.mjs",
+    "test:h5": "node tests/h5-compliance.mjs",
+    "test:gates": "npm run build && npm run test:h2 && npm run test:h4 && npm run test:h5"
+  },
+  "devDependencies": {
+    "playwright": "1.65.1",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.0"
+  }
+}
