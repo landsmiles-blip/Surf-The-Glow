@@ -541,8 +541,9 @@ export class RiftlineRenderer {
 
     ctx.restore(); // end camera shake
 
-    // Right-edge dynamic scaling warning chevrons (exact hazard Y)
+    // Right-edge dynamic scaling warning chevrons + top-edge off-screen sky altitude chevron
     this.drawTelegraphs(ctx, layout, state, palette);
+    this.drawOffscreenSkyChevron(ctx, layout, state, palette);
 
     // Ready state atmospheric Dimension Title floating cleanly in upper open sky
     if (state.phase === 'ready') {
@@ -873,15 +874,13 @@ export class RiftlineRenderer {
     layout: LayoutMetrics,
     glow: string,
   ): void {
-    const topY = layout.playfield.y + TUNING.PLAYFIELD_CEILING_Y * layout.worldScale;
+    // D016 Open-Sky: no top ceiling barrier line; retain subtle lower horizon safety line only
     const botY = layout.playfield.y + TUNING.PLAYFIELD_FLOOR_Y * layout.worldScale;
     ctx.save();
     ctx.strokeStyle = glow;
     ctx.globalAlpha = 0.22;
     ctx.lineWidth = 1.25;
     ctx.beginPath();
-    ctx.moveTo(layout.playfield.x, topY);
-    ctx.lineTo(layout.playfield.x + layout.playfield.w, topY);
     ctx.moveTo(layout.playfield.x, botY);
     ctx.lineTo(layout.playfield.x + layout.playfield.w, botY);
     ctx.stroke();
@@ -2655,12 +2654,29 @@ export class RiftlineRenderer {
     const iy = tr.prevY + state.alpha * (tr.y - tr.prevY);
     const iAngle = tr.prevAngle + state.alpha * (tr.angle - tr.prevAngle);
 
+    const hoverOffsetPx =
+      state.phase === 'ready'
+        ? Math.sin(state.simTimeS * 2.8) * 7 * layout.worldScale
+        : 0;
     const pos = worldToScreen(ix, iy, state.cameraX, layout);
+    pos.y += hoverOffsetPx;
     const r = TUNING.TRAVELER_RADIUS * layout.worldScale;
     const boost = state.particles.boostGlow;
 
     ctx.save();
     ctx.translate(pos.x, pos.y);
+
+    if (state.phase === 'ready') {
+      const auraPulse = 0.5 + 0.5 * Math.sin(state.simTimeS * 3.2);
+      ctx.save();
+      ctx.strokeStyle = palette.travelerRing;
+      ctx.globalAlpha = 0.16 + auraPulse * 0.2;
+      ctx.lineWidth = Math.max(1.5, 2 * layout.worldScale);
+      ctx.beginPath();
+      ctx.arc(0, 0, r * (1.55 + auraPulse * 0.28), 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
 
     if (tr.squash > 0.002) {
       ctx.rotate(tr.squashNormalAngle);
@@ -3107,6 +3123,64 @@ export class RiftlineRenderer {
     }
   }
 
+  /**
+   * Minimal glowing top-edge altitude chevron when the orb soars above y = 0 into [-220u, 0] open sky (D016).
+   */
+  private drawOffscreenSkyChevron(
+    ctx: CanvasRenderingContext2D,
+    layout: LayoutMetrics,
+    state: RenderState,
+    palette: RealmPalette,
+  ): void {
+    if (state.phase === 'dead') return;
+    const tr = state.traveler;
+    const ix = tr.prevX + state.alpha * (tr.x - tr.prevX);
+    const iy = tr.prevY + state.alpha * (tr.y - tr.prevY);
+    if (iy >= 0) return;
+
+    const alt = Math.max(0, Math.min(1, -iy / Math.abs(TUNING.OPEN_SKY_MAX_Y)));
+    const rawSx = layout.playfield.x + (ix - state.cameraX) * layout.worldScale;
+    const sx = Math.max(
+      layout.playfield.x + 18,
+      Math.min(layout.playfield.x + layout.playfield.w - 18, rawSx),
+    );
+    const sy = layout.playfield.y + 14;
+    const scale = 0.9 + 0.35 * alt;
+    const pulse = 0.72 + 0.28 * Math.sin(state.simTimeS * 10);
+
+    ctx.save();
+    ctx.translate(sx, sy);
+    ctx.scale(scale, scale);
+    ctx.globalAlpha = pulse;
+    ctx.shadowColor = palette.ribbonGlow;
+    ctx.shadowBlur = 10;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    // Outer luminous glow chevron
+    ctx.strokeStyle = palette.ribbonGlow;
+    ctx.lineWidth = 4.2;
+    ctx.beginPath();
+    ctx.moveTo(-9, 5);
+    ctx.lineTo(0, -4);
+    ctx.lineTo(9, 5);
+    ctx.stroke();
+
+    // Crisp white inner double-chevron
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    ctx.moveTo(-9, 5);
+    ctx.lineTo(0, -4);
+    ctx.lineTo(9, 5);
+    ctx.moveTo(-6, 10);
+    ctx.lineTo(0, 4);
+    ctx.lineTo(6, 10);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   private drawReadySkyTitle(
     ctx: CanvasRenderingContext2D,
     layout: LayoutMetrics,
@@ -3120,20 +3194,19 @@ export class RiftlineRenderer {
 
     const titlePx = Math.max(16, Math.min(34, Math.round(playfield.w * 0.082)));
     const kickerPx = Math.max(10, Math.min(14, Math.round(playfield.w * 0.032)));
-    const subPx = Math.max(10, Math.min(14, Math.round(playfield.w * 0.033)));
 
     ctx.save();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
     const kickerLabel = state.isBonusRift
-      ? 'BONUS RIFT · ZERO DEATH'
+      ? 'BONUS RIFT'
       : state.levelNumber > TUNING.HANDCRAFTED_LEVEL_COUNT
-        ? `INFINITE LOOP · LEVEL ${state.levelNumber}`
-        : `LEVEL ${state.levelNumber} · DIMENSION ${state.dimensionId}`;
+        ? `LEVEL ${state.levelNumber}`
+        : `L${state.levelNumber}`;
     ctx.fillStyle = palette.ribbonGlow;
     ctx.font = `700 ${kickerPx}px system-ui, -apple-system, sans-serif`;
-    ctx.fillText(kickerLabel, cx, cy - titlePx * 0.92, maxW);
+    ctx.fillText(kickerLabel, cx, cy - titlePx * 0.86, maxW);
 
     ctx.lineJoin = 'round';
     ctx.lineWidth = Math.max(3, titlePx * 0.16);
@@ -3143,10 +3216,6 @@ export class RiftlineRenderer {
     ctx.strokeText(nameUpper, cx, cy, maxW);
     ctx.fillStyle = '#FFFFFF';
     ctx.fillText(nameUpper, cx, cy, maxW);
-
-    ctx.fillStyle = 'rgba(232, 248, 255, 0.86)';
-    ctx.font = `600 ${subPx}px system-ui, -apple-system, sans-serif`;
-    ctx.fillText('Draw below to surf the glow', cx, cy + titlePx * 0.86, maxW);
     ctx.restore();
   }
 
@@ -3495,12 +3564,7 @@ export class RiftlineRenderer {
     const cy = padActive.y + padActive.h * 0.5;
     const maxTextW = Math.max(80, padActive.w - 22);
 
-    if (state.phase === 'ready') {
-      const capSize = Math.max(11, Math.min(15, Math.floor(padActive.w * 0.055)));
-      ctx.fillStyle = '#FFFFFF';
-      ctx.font = `800 ${capSize}px system-ui, -apple-system, sans-serif`;
-      ctx.fillText('SWOOP HERE TO SURF', cx, padActive.y + padActive.h * 0.82, maxTextW);
-    } else if (state.phase === 'dead' || state.phase === 'dying') {
+    if (state.phase === 'dead' || state.phase === 'dying') {
       const retrySize = Math.max(15, Math.min(22, Math.floor(padActive.w * 0.075)));
       ctx.fillStyle = state.retryArmed ? '#FFFFFF' : 'rgba(255, 255, 255, 0.38)';
       ctx.font = `800 ${retrySize}px system-ui, -apple-system, sans-serif`;

@@ -162,9 +162,9 @@ export class CushionAudioEngine {
   private harmonicShaperCurve = makeHarmonicDriveCurve(3.4);
 
   private pinkBuffer: AudioBuffer | null = null;
+  private pinkNoiseSource: AudioBufferSourceNode | null = null;
   private shimmerGain: GainNode | null = null;
   private shimmerFilter: BiquadFilterNode | null = null;
-  private shimmerSource: AudioBufferSourceNode | null = null;
 
   // D012 Dynamic Escalating Melodic Pulse Voices (100% pre-allocated zero-GC!)
   private padOscs: OscillatorNode[] = [];
@@ -177,9 +177,7 @@ export class CushionAudioEngine {
 
   private kickOsc: OscillatorNode | null = null;
   private kickGain: GainNode | null = null;
-  private clapSource: AudioBufferSourceNode | null = null;
   private clapGain: GainNode | null = null;
-  private shakerSource: AudioBufferSourceNode | null = null;
   private shakerGain: GainNode | null = null;
   private musicSpaceNodes: AudioNode[] = [];
 
@@ -341,23 +339,28 @@ export class CushionAudioEngine {
 
     const musicBus = ctx.createGain();
     musicBus.gain.setValueAtTime(0.56, now);
+    setParamRate(musicBus.gain, 'k-rate');
 
     const melodyBus = ctx.createGain();
     melodyBus.gain.setValueAtTime(1.0, now);
+    setParamRate(melodyBus.gain, 'k-rate');
     melodyBus.connect(musicBus);
 
     const grooveBus = ctx.createGain();
     grooveBus.gain.setValueAtTime(this.isOffline ? 1.0 : 0.22, now);
+    setParamRate(grooveBus.gain, 'k-rate');
     grooveBus.connect(musicBus);
 
     const sfxBus = ctx.createGain();
     sfxBus.gain.setValueAtTime(0.82, now);
+    setParamRate(sfxBus.gain, 'k-rate');
 
     const masterGain = ctx.createGain();
     masterGain.gain.setValueAtTime(
       this.effectiveAudio ? TUNING.AUDIO_MASTER_GAIN : 0,
       now,
     );
+    setParamRate(masterGain.gain, 'k-rate');
 
     const compressor = ctx.createDynamicsCompressor();
     compressor.threshold.setValueAtTime(TUNING.AUDIO_COMP_THRESHOLD_DB, now);
@@ -414,8 +417,13 @@ export class CushionAudioEngine {
       new Float32Array([0, 1.0, 0.22, 0.06]),
     );
 
-    // Pre-generate 2s crossfaded pink-noise buffer once (C3.4)
+    // Pre-generate 2s crossfaded pink-noise buffer once (C3.4) with 1 shared looping source
     this.pinkBuffer = createPinkNoiseBuffer(ctx, TUNING.AUDIO_PINK_NOISE_DURATION_S);
+    const pinkNoiseSource = ctx.createBufferSource();
+    pinkNoiseSource.buffer = this.pinkBuffer;
+    pinkNoiseSource.loop = true;
+    pinkNoiseSource.start(now);
+    this.pinkNoiseSource = pinkNoiseSource;
 
     // Tactile calligraphic silk brush shimmer (650 Hz -> 1650 Hz tracking stroke velocity)
     const shimmerFilter = ctx.createBiquadFilter();
@@ -431,18 +439,14 @@ export class CushionAudioEngine {
     shimmerGain.gain.setValueAtTime(0, now);
     shimmerGain.channelCount = 1;
     shimmerGain.channelCountMode = 'explicit';
+    setParamRate(shimmerGain.gain, 'k-rate');
 
-    const shimmerSource = ctx.createBufferSource();
-    shimmerSource.buffer = this.pinkBuffer;
-    shimmerSource.loop = true;
-    shimmerSource.connect(shimmerFilter);
+    pinkNoiseSource.connect(shimmerFilter);
     shimmerFilter.connect(shimmerGain);
     shimmerGain.connect(sfxBus);
-    shimmerSource.start(now);
 
     this.shimmerFilter = shimmerFilter;
     this.shimmerGain = shimmerGain;
-    this.shimmerSource = shimmerSource;
 
     // Pre-allocate 6 persistent marimba/kalimba PeriodicWave pluck voices across L / C / R zones
     const zones: ReadonlyArray<-1 | 0 | 1> = [-1, -1, 0, 0, 1, 1];
@@ -457,6 +461,7 @@ export class CushionAudioEngine {
       const osc = ctx.createOscillator();
       osc.setPeriodicWave(pluckWave);
       osc.frequency.setValueAtTime(261.63, now);
+      setParamRate(osc.frequency, 'k-rate');
 
       osc.connect(gain);
       const dest =
@@ -471,6 +476,7 @@ export class CushionAudioEngine {
     const oscA = ctx.createOscillator();
     oscA.setPeriodicWave(shardWave);
     oscA.frequency.setValueAtTime(587.33, now);
+    setParamRate(oscA.frequency, 'k-rate');
     const gainA = ctx.createGain();
     gainA.gain.setValueAtTime(0, now);
     gainA.channelCount = 1;
@@ -482,6 +488,7 @@ export class CushionAudioEngine {
     const oscB = ctx.createOscillator();
     oscB.setPeriodicWave(shardWave);
     oscB.frequency.setValueAtTime(880, now);
+    setParamRate(oscB.frequency, 'k-rate');
     const gainB = ctx.createGain();
     gainB.gain.setValueAtTime(0, now);
     gainB.channelCount = 1;
@@ -632,6 +639,7 @@ export class CushionAudioEngine {
     const padGain = ctx.createGain();
     padGain.gain.setValueAtTime(0.0001, now);
     padGain.gain.linearRampToValueAtTime(0.32, now + 0.5);
+    setParamRate(padGain.gain, 'k-rate');
     padLp.connect(padGain);
     padGain.connect(melodyBus);
 
@@ -661,6 +669,8 @@ export class CushionAudioEngine {
       osc.setPeriodicWave(padWave);
       osc.frequency.setValueAtTime((chord[idx] ?? chord[0]) * 0.5, now);
       osc.detune.setValueAtTime(detunes[idx] ?? 0, now);
+      setParamRate(osc.frequency, 'k-rate');
+      setParamRate(osc.detune, 'k-rate');
       osc.connect(idx % 2 === 0 ? padBusL : padBusR);
       osc.start(now);
       return osc;
@@ -678,6 +688,7 @@ export class CushionAudioEngine {
     const bassOsc = ctx.createOscillator();
     bassOsc.setPeriodicWave(bassWave);
     bassOsc.frequency.setValueAtTime(chord[0] * 0.5, now);
+    setParamRate(bassOsc.frequency, 'k-rate');
     const bassGain = ctx.createGain();
     bassGain.gain.setValueAtTime(0, now);
     bassGain.channelCount = 1;
@@ -693,6 +704,7 @@ export class CushionAudioEngine {
     const arpOsc = ctx.createOscillator();
     arpOsc.setPeriodicWave(arpWave);
     arpOsc.frequency.setValueAtTime(spec.scaleHz[0], now);
+    setParamRate(arpOsc.frequency, 'k-rate');
     const arpGain = ctx.createGain();
     arpGain.gain.setValueAtTime(0, now);
     arpGain.channelCount = 1;
@@ -707,6 +719,7 @@ export class CushionAudioEngine {
     const leadOsc = ctx.createOscillator();
     leadOsc.setPeriodicWave(leadWave);
     leadOsc.frequency.setValueAtTime(spec.scaleHz[4] * 2, now);
+    setParamRate(leadOsc.frequency, 'k-rate');
     const leadGain = ctx.createGain();
     leadGain.gain.setValueAtTime(0, now);
     leadGain.channelCount = 1;
@@ -744,14 +757,9 @@ export class CushionAudioEngine {
     clapGain.channelCount = 1;
     clapGain.channelCountMode = 'explicit';
 
-    const clapSource = ctx.createBufferSource();
-    clapSource.buffer = this.pinkBuffer;
-    clapSource.loop = true;
-    clapSource.connect(clapBp);
+    pinkNoiseSource.connect(clapBp);
     clapBp.connect(clapGain);
     clapGain.connect(grooveBus);
-    clapSource.start(now);
-    this.clapSource = clapSource;
     this.clapGain = clapGain;
 
     const shakerHp = ctx.createBiquadFilter();
@@ -767,14 +775,9 @@ export class CushionAudioEngine {
     shakerGain.channelCount = 1;
     shakerGain.channelCountMode = 'explicit';
 
-    const shakerSource = ctx.createBufferSource();
-    shakerSource.buffer = this.pinkBuffer;
-    shakerSource.loop = true;
-    shakerSource.connect(shakerHp);
+    pinkNoiseSource.connect(shakerHp);
     shakerHp.connect(shakerGain);
     shakerGain.connect(grooveBus);
-    shakerSource.start(now);
-    this.shakerSource = shakerSource;
     this.shakerGain = shakerGain;
 
     // Sample-accurate lookahead sequencer (118 BPM D1 / 124 BPM D2)
@@ -1472,9 +1475,8 @@ export class CushionAudioEngine {
       clearInterval(this.seqTimer);
       this.seqTimer = null;
     }
-    this.stopSafely(this.shimmerSource);
-    this.stopSafely(this.clapSource);
-    this.stopSafely(this.shakerSource);
+    this.stopSafely(this.pinkNoiseSource);
+    this.pinkNoiseSource = null;
     this.stopSafely(this.bassOsc);
     this.stopSafely(this.arpOsc);
     this.stopSafely(this.leadOsc);

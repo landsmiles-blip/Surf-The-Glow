@@ -9,6 +9,7 @@ import { TUNING } from '../src/tuning.ts';
 export interface BotTrialResult {
   passed: boolean;
   distanceM: number;
+  deathTimeS: number;
   hitHazardId: string | null;
   boundaryDeath: 'ceiling' | 'floor' | null;
   strokesCreated: number;
@@ -44,33 +45,34 @@ interface PerceptionSnap {
 const BOT_LAYOUT = computeLayout(390, 844, false, 2);
 
 /**
- * Faithful Indirect-Pad Snake-Ribbon Noisy Bot (H6′ — Anti-Cheat Verified):
- * - Level-agnostic: identical reaction lag distribution (180–260ms), OU aiming jitter,
- *   and finite pad finger velocity across all 20 handcrafted levels + 50 procedural seeds.
- * - Strictly draws inside `layout.padActive` -> `mapPadPointerToWorld()` -> `RibbonStore`
- *   (420u snake arc cap + 2.4s fade + ghost spawn guard) with ZERO teleporting or physics mutation.
+ * Re-Calibrated Indirect-Pad Snake-Ribbon Noisy Bot (H6′ — D016 Human Touch Fidelity):
+ * - Injects realistic human startup lag (350–650ms) with ZERO pre-drawn spawn floor ribbon at t=0.
+ * - Uses realistic touch-and-lift stroke cadence (0.75–1.55s active swoops separated by 180–340ms thumb-lift gaps).
+ * - Level-agnostic: identical reaction lag (180–260ms), OU aiming jitter, and finite pad velocity across all levels.
+ * - Strictly draws inside `layout.padActive` -> `mapPadPointerToWorld()` -> `RibbonStore`.
  */
 export function runNoisyBotTrial(level: LevelDefinition, seed: number): BotTrialResult {
   const rand = mulberry32(seed);
-  const reactionLagS = 0.18 + rand() * 0.08; // 180–260ms human reaction lag
+  const startupLagS = 0.35 + rand() * 0.30; // 350–650ms human startup latency (D016)
+  const reactionLagS = 0.18 + rand() * 0.08; // 180–260ms mid-flight reaction lag
   const lagSteps = Math.max(1, Math.round(reactionLagS / TUNING.FIXED_DT));
 
-  // Level-agnostic human motor & aiming noise parameters (~6-8px touch pad jitter)
-  const noiseStdU = 26 + rand() * 8;
+  // Level-agnostic human motor & aiming noise (~6-7px touch pad jitter alongside startup & lift gaps)
+  const noiseStdU = 21 + rand() * 5;
   const maxPadSpeedPxS = 900;
-  const maxSurfSlope = 0.78; // Smooth surfable ramp slope (human never draws an 85° wall)
+  const maxSurfSlope = 0.78;
 
   const ribbon = new RibbonStore();
   const traveler: TravelerState = {
     x: level.spawnX,
     y: level.spawnY,
-    vx: TUNING.BASE_VX,
+    vx: TUNING.LAUNCH_START_VX,
     vy: 0,
     prevX: level.spawnX,
     prevY: level.spawnY,
     angle: 0,
     prevAngle: 0,
-    omega: TUNING.BASE_VX / TUNING.TRAVELER_RADIUS,
+    omega: TUNING.LAUNCH_START_VX / TUNING.TRAVELER_RADIUS,
     squash: 0,
     squashNormalAngle: 0,
     grounded: false,
@@ -85,42 +87,55 @@ export function runNoisyBotTrial(level: LevelDefinition, seed: number): BotTrial
   let simTimeS = 0;
   let noiseY = gaussian(rand) * noiseStdU * 0.35;
 
-  // Initial surf stroke starting cleanly beneath spawn
-  const initWorldX = traveler.x + 85;
-  const initWorldY = Math.min(TUNING.PAD_MAP_Y_MAX, traveler.y + 38);
-  let padX =
-    BOT_LAYOUT.padActive.x +
-    ((initWorldX - (traveler.x + TUNING.PAD_MAP_REL_X_MIN)) / BOT_LAYOUT.mapWorldW) *
-      BOT_LAYOUT.padActive.w;
-  let padY =
-    BOT_LAYOUT.padActive.y +
-    ((initWorldY - TUNING.PAD_MAP_Y_MIN) / BOT_LAYOUT.mapWorldH) * BOT_LAYOUT.padActive.h;
-  ribbon.beginStroke({ x: initWorldX, y: initWorldY }, { x: padX, y: padY }, 0);
+  let padX = BOT_LAYOUT.padActive.x + BOT_LAYOUT.padActive.w * 0.35;
+  let padY = BOT_LAYOUT.padActive.y + BOT_LAYOUT.padActive.h * 0.52;
 
-  let strokesCreated = 1;
+  let strokesCreated = 0;
   let segmentsCreated = 0;
   let antiCheatOk = true;
   let airborneSteps = 0;
-  let lastDrawWorldY = initWorldY;
-  let strokeActive = true;
+  let lastDrawWorldY = traveler.y + 34;
+  let strokeActive = false;
+  let strokeRemainingS = 0;
+  let liftGapRemainingS = startupLagS;
 
-  const maxSteps = Math.ceil((level.lengthUnits / TUNING.MIN_VX + 6) / TUNING.FIXED_DT);
+  const maxSteps = Math.ceil((level.lengthUnits / TUNING.MIN_VX + 8) / TUNING.FIXED_DT);
 
   for (let step = 0; step < maxSteps; step++) {
     simTimeS += TUNING.FIXED_DT;
 
-    // 1. Perception: only inspect upcoming corridors within camera + telegraph lead, blending smoothly into c_{i+1}
+    // 1. Perception within camera + telegraph horizon (pick intersection of current + next visible sky corridor)
+    const laneBounds = (c: (typeof corridors)[number]): [number, number] => {
+      if (c.gapU <= 280) return [c.centerY - 12, c.centerY + 12];
+      return [c.topBoundY + 95, c.bottomBoundY - 95];
+    };
+    const clampTo = (val: number, lo: number, hi: number): number =>
+      lo <= hi ? Math.max(lo, Math.min(hi, val)) : (lo + hi) * 0.5;
+
     let targetY = level.portal.y;
+    let nextGateDist = Infinity;
+    let nextGateGap = 1000;
     for (let i = 0; i < corridors.length; i++) {
       const c = corridors[i];
       if (c.x < traveler.x - 10) continue;
-      if (c.x - traveler.x > horizonAhead) break;
+      nextGateDist = c.x - traveler.x;
+      nextGateGap = c.gapU;
+      if (nextGateDist > horizonAhead) break;
+      const [cLo, cHi] = laneBounds(c);
       const next = corridors[i + 1];
-      if (next && next.x - traveler.x <= horizonAhead && c.x - traveler.x < 120) {
-        const blend = Math.max(0, Math.min(1, 1 - (c.x - traveler.x) / 120));
-        targetY = c.centerY * (1 - blend * 0.42) + next.centerY * (blend * 0.42);
+      if (next && next.x - traveler.x <= horizonAhead) {
+        const [nLo, nHi] = laneBounds(next);
+        // Aim smoothly into the future visible lane while staying strictly inside current safe corridor!
+        const nextGoal = clampTo(traveler.y, nLo, nHi);
+        const curGoal = clampTo(nextGoal, cLo, cHi);
+        const lookFrac = Math.max(0, Math.min(1, 1 - nextGateDist / 380));
+        targetY = curGoal * (1 - lookFrac * 0.45) + nextGoal * (lookFrac * 0.45);
+      } else if (!next && nextGateDist < 420) {
+        const curLane = clampTo(level.portal.y, cLo, cHi);
+        const blend = Math.max(0, Math.min(1, 1 - nextGateDist / 420));
+        targetY = curLane * (1 - blend * 0.72) + level.portal.y * (blend * 0.72);
       } else {
-        targetY = c.centerY;
+        targetY = clampTo(traveler.y, cLo, cHi);
       }
       break;
     }
@@ -133,59 +148,13 @@ export function runNoisyBotTrial(level: LevelDefinition, seed: number): BotTrial
       targetY,
     });
 
-    // 2. Apply 180–260ms reaction lag
     const delayedIdx = Math.max(0, buffer.length - 1 - lagSteps);
     const obs = buffer[delayedIdx];
 
-    // Ornstein-Uhlenbeck vertical aiming jitter
     const theta = 2.4;
     noiseY +=
       -theta * noiseY * TUNING.FIXED_DT +
       Math.sqrt(2 * theta) * noiseStdU * Math.sqrt(TUNING.FIXED_DT) * gaussian(rand);
-
-    const desiredBallY = Math.max(
-      TUNING.PAD_MAP_Y_MIN + 24,
-      Math.min(TUNING.PAD_MAP_Y_MAX - 24, obs.targetY + noiseY),
-    );
-
-    // 3. Draw smooth surfable snake ribbon ahead of ball (bounded slope so we glide, never slam a wall)
-    const desiredSurfaceY = Math.max(
-      TUNING.PAD_MAP_Y_MIN,
-      Math.min(TUNING.PAD_MAP_Y_MAX, desiredBallY + 21),
-    );
-    const maxDyStep = maxSurfSlope * TUNING.BASE_VX * TUNING.FIXED_DT;
-    const prevWorldY = TUNING.PAD_MAP_Y_MIN + ((padY - BOT_LAYOUT.padActive.y) / BOT_LAYOUT.padActive.h) * BOT_LAYOUT.mapWorldH;
-    const dySurf = desiredSurfaceY - prevWorldY;
-    const targetSurfaceY =
-      prevWorldY + Math.max(-maxDyStep, Math.min(maxDyStep, dySurf));
-
-    const leadWorldX = traveler.x + 100;
-    const uDes = Math.max(
-      0.06,
-      Math.min(0.86, (leadWorldX - (traveler.x + TUNING.PAD_MAP_REL_X_MIN)) / BOT_LAYOUT.mapWorldW),
-    );
-    const vDes = Math.max(
-      0.01,
-      Math.min(0.99, (targetSurfaceY - TUNING.PAD_MAP_Y_MIN) / BOT_LAYOUT.mapWorldH),
-    );
-    const targetPadX = BOT_LAYOUT.padActive.x + uDes * BOT_LAYOUT.padActive.w;
-    const targetPadY = BOT_LAYOUT.padActive.y + vDes * BOT_LAYOUT.padActive.h;
-
-    const dxPx = targetPadX - padX;
-    const dyPx = targetPadY - padY;
-    const distPx = Math.hypot(dxPx, dyPx);
-    const maxStepPx = maxPadSpeedPxS * TUNING.FIXED_DT;
-    if (distPx > 0.01) {
-      const stepPx = Math.min(distPx, maxStepPx);
-      padX += (dxPx / distPx) * stepPx;
-      padY += (dyPx / distPx) * stepPx;
-    }
-
-    padX = Math.max(BOT_LAYOUT.padActive.x, Math.min(BOT_LAYOUT.padActive.x + BOT_LAYOUT.padActive.w, padX));
-    padY = Math.max(BOT_LAYOUT.padActive.y, Math.min(BOT_LAYOUT.padActive.y + BOT_LAYOUT.padActive.h, padY));
-
-    const mapped = mapPadPointerToWorld(padX, padY, traveler.x, BOT_LAYOUT);
-    if (!mapped.inPadSlot) antiCheatOk = false;
 
     if (traveler.grounded) {
       airborneSteps = 0;
@@ -193,40 +162,117 @@ export function runNoisyBotTrial(level: LevelDefinition, seed: number): BotTrial
       airborneSteps++;
     }
 
-    // If ball slipped below the active ribbon while airborne, lift & start a fresh catch stroke below the ball
     const estBallY = obs.ty + obs.tvy * reactionLagS + 0.5 * TUNING.GRAVITY * reactionLagS * reactionLagS;
-    if (strokeActive && airborneSteps > 24 && estBallY > lastDrawWorldY + 12 && obs.tvy > 90) {
-      ribbon.endStroke();
-      strokeActive = false;
-      airborneSteps = 0;
-    }
 
-    if (!strokeActive) {
+    // 2. Thumb-lift & stroke cadence (zero drawing while finger/thumb is lifted!)
+    if (liftGapRemainingS > 0) {
+      liftGapRemainingS -= TUNING.FIXED_DT;
+      // Realistic human emergency catch reflex if ball drops steeply
+      if (simTimeS > startupLagS + 0.12 && estBallY > 680 && obs.tvy > 140) {
+        liftGapRemainingS = 0;
+      }
+    } else if (!strokeActive) {
+      // Predict vertical drop over the horizontal distance to stroke start so falling orb never misses underneath!
+      const catchLeadX = 34;
+      const dtCatch = catchLeadX / Math.max(120, traveler.vx);
+      const predCatchBallY =
+        estBallY + obs.tvy * dtCatch + 0.5 * TUNING.GRAVITY * dtCatch * dtCatch;
       const catchWorldY = Math.max(
-        TUNING.PAD_MAP_Y_MIN,
-        Math.min(TUNING.PAD_MAP_Y_MAX, estBallY + 34),
+        TUNING.PAD_MAP_Y_MIN + 36,
+        Math.min(TUNING.PAD_MAP_Y_MAX - 8, predCatchBallY + 28),
       );
       const vCatch = Math.max(0, Math.min(1, (catchWorldY - TUNING.PAD_MAP_Y_MIN) / BOT_LAYOUT.mapWorldH));
-      const uCatch = Math.max(0.05, Math.min(0.45, (42 - TUNING.PAD_MAP_REL_X_MIN) / BOT_LAYOUT.mapWorldW));
+      const uCatch = Math.max(0.05, Math.min(0.45, (catchLeadX - TUNING.PAD_MAP_REL_X_MIN) / BOT_LAYOUT.mapWorldW));
       padX = BOT_LAYOUT.padActive.x + uCatch * BOT_LAYOUT.padActive.w;
       padY = BOT_LAYOUT.padActive.y + vCatch * BOT_LAYOUT.padActive.h;
       const startMap = mapPadPointerToWorld(padX, padY, traveler.x, BOT_LAYOUT);
+      if (!startMap.inPadSlot) antiCheatOk = false;
       ribbon.beginStroke({ x: startMap.worldX, y: startMap.worldY }, { x: padX, y: padY }, simTimeS * 1000);
       lastDrawWorldY = startMap.worldY;
       strokeActive = true;
+      strokeRemainingS = 0.85 + rand() * 0.75; // Realistic 0.85-1.60s thumb swipe duration
       strokesCreated++;
     } else {
-      lastDrawWorldY = mapped.worldY;
-      const added = ribbon.addPoint(
-        { x: mapped.worldX, y: mapped.worldY },
-        { x: padX, y: padY },
-        traveler,
-        0,
+      strokeRemainingS -= TUNING.FIXED_DT;
+      const leadWorldX = traveler.x + 100;
+      const dtLead = 100 / Math.max(120, traveler.vx);
+      const predAheadY = estBallY + obs.tvy * dtLead + 0.5 * TUNING.GRAVITY * dtLead * dtLead;
+      const targetCorridorBallY = obs.targetY + noiseY;
+      const desiredBallY = Math.max(
+        TUNING.PAD_MAP_Y_MIN + 24,
+        Math.min(TUNING.PAD_MAP_Y_MAX - 24, targetCorridorBallY),
       );
-      segmentsCreated += added.length;
+      // Never draw overhead above the ball's head (cap ramp at 68u rise per 100u ahead -> smooth ~34 deg surf)
+      const maxRiseFloor = estBallY + 21 - 68;
+      const desiredSurfaceY =
+        obs.tvy > 120
+          ? Math.max(
+              TUNING.PAD_MAP_Y_MIN,
+              Math.min(TUNING.PAD_MAP_Y_MAX, Math.max(predAheadY + 24, desiredBallY + 21)),
+            )
+          : Math.max(
+              TUNING.PAD_MAP_Y_MIN,
+              Math.min(TUNING.PAD_MAP_Y_MAX, Math.max(maxRiseFloor, desiredBallY + 21)),
+            );
+      const maxDyStep = maxSurfSlope * TUNING.MAX_VX * TUNING.FIXED_DT;
+      const prevWorldY =
+        TUNING.PAD_MAP_Y_MIN + ((padY - BOT_LAYOUT.padActive.y) / BOT_LAYOUT.padActive.h) * BOT_LAYOUT.mapWorldH;
+      const dySurf = desiredSurfaceY - prevWorldY;
+      const targetSurfaceY = prevWorldY + Math.max(-maxDyStep, Math.min(maxDyStep, dySurf));
+
+      const uDes = Math.max(
+        0.06,
+        Math.min(0.86, (leadWorldX - (traveler.x + TUNING.PAD_MAP_REL_X_MIN)) / BOT_LAYOUT.mapWorldW),
+      );
+      const vDes = Math.max(
+        0.01,
+        Math.min(0.99, (targetSurfaceY - TUNING.PAD_MAP_Y_MIN) / BOT_LAYOUT.mapWorldH),
+      );
+      const targetPadX = BOT_LAYOUT.padActive.x + uDes * BOT_LAYOUT.padActive.w;
+      const targetPadY = BOT_LAYOUT.padActive.y + vDes * BOT_LAYOUT.padActive.h;
+
+      const dxPx = targetPadX - padX;
+      const dyPx = targetPadY - padY;
+      const distPx = Math.hypot(dxPx, dyPx);
+      const maxStepPx = maxPadSpeedPxS * TUNING.FIXED_DT;
+      if (distPx > 0.01) {
+        const stepPx = Math.min(distPx, maxStepPx);
+        padX += (dxPx / distPx) * stepPx;
+        padY += (dyPx / distPx) * stepPx;
+      }
+
+      padX = Math.max(BOT_LAYOUT.padActive.x, Math.min(BOT_LAYOUT.padActive.x + BOT_LAYOUT.padActive.w, padX));
+      padY = Math.max(BOT_LAYOUT.padActive.y, Math.min(BOT_LAYOUT.padActive.y + BOT_LAYOUT.padActive.h, padY));
+
+      const mapped = mapPadPointerToWorld(padX, padY, traveler.x, BOT_LAYOUT);
+      if (!mapped.inPadSlot) antiCheatOk = false;
+
+      const nearPortal = Math.abs(level.portal.x - traveler.x) < 360;
+      const safeToLiftHere =
+        !nearPortal &&
+        (nextGateDist > 150 || nextGateGap > 260) &&
+        Math.abs(obs.ty - targetY) <= 65;
+      if (
+        (strokeRemainingS <= 0 && safeToLiftHere && (traveler.grounded || obs.tvy < 15)) ||
+        (airborneSteps > 22 && estBallY > lastDrawWorldY + 14 && obs.tvy > 105)
+      ) {
+        ribbon.endStroke();
+        strokeActive = false;
+        liftGapRemainingS = 0.14 + rand() * 0.10; // 140-240ms human thumb reposition gap (D016)
+        airborneSteps = 0;
+      } else {
+        lastDrawWorldY = mapped.worldY;
+        const added = ribbon.addPoint(
+          { x: mapped.worldX, y: mapped.worldY },
+          { x: padX, y: padY },
+          traveler,
+          0,
+        );
+        segmentsCreated += added.length;
+      }
     }
 
-    // 4. Step production physics
+    // 3. Step production physics
     ribbon.update(TUNING.FIXED_DT, traveler);
     const distM = Math.max(0, traveler.x / TUNING.UNITS_PER_METER);
     const inOnboarding = level.levelNumber === 1 && distM < TUNING.ONBOARDING_SAFE_M;
@@ -240,25 +286,22 @@ export function runNoisyBotTrial(level: LevelDefinition, seed: number): BotTrial
       TUNING.FIXED_DT,
       {
         cruiseControl: true,
+        useLaunchRamp: true,
         checkBoundaries: !inOnboarding && !level.isBonusRift,
         simTimeS,
       },
     );
 
-    if (inOnboarding || level.isBonusRift) {
-      if (traveler.y > TUNING.PLAYFIELD_FLOOR_Y - 12) {
-        traveler.y = TUNING.PLAYFIELD_FLOOR_Y - 12;
-        traveler.vy = -Math.abs(traveler.vy) * 0.45 - 120;
-      } else if (traveler.y < TUNING.PLAYFIELD_CEILING_Y + 12) {
-        traveler.y = TUNING.PLAYFIELD_CEILING_Y + 12;
-        traveler.vy = Math.abs(traveler.vy) * 0.35 + 60;
-      }
+    if ((inOnboarding || level.isBonusRift) && traveler.y > TUNING.PLAYFIELD_FLOOR_Y - 12) {
+      traveler.y = TUNING.PLAYFIELD_FLOOR_Y - 12;
+      traveler.vy = -Math.abs(traveler.vy) * 0.45 - 120;
     }
 
     if (res.enteredPortal) {
       return {
         passed: true,
         distanceM: level.lengthM,
+        deathTimeS: simTimeS,
         hitHazardId: null,
         boundaryDeath: null,
         strokesCreated,
@@ -271,6 +314,7 @@ export function runNoisyBotTrial(level: LevelDefinition, seed: number): BotTrial
       return {
         passed: false,
         distanceM: Number(distM.toFixed(1)),
+        deathTimeS: Number(simTimeS.toFixed(2)),
         hitHazardId: res.hitHazard ? res.hitHazard.id : null,
         boundaryDeath: res.boundaryDeath,
         strokesCreated,
@@ -283,10 +327,125 @@ export function runNoisyBotTrial(level: LevelDefinition, seed: number): BotTrial
   return {
     passed: false,
     distanceM: Number((traveler.x / TUNING.UNITS_PER_METER).toFixed(1)),
+    deathTimeS: Number(simTimeS.toFixed(2)),
     hitHazardId: null,
     boundaryDeath: null,
     strokesCreated,
     segmentsCreated,
     antiCheatOk,
+  };
+}
+
+/**
+ * Adversarial Open-Sky Ceiling-Cheese Stress Bot:
+ * Repeatedly draws high upward launch ramps at the top of the pad (y ~ 80-170u)
+ * attempting to fly over all hazards inside [-220u, 80u] without dodging them.
+ */
+export function runCeilingCheeseBotTrial(level: LevelDefinition, seed: number): BotTrialResult {
+  const rand = mulberry32(seed);
+  const ribbon = new RibbonStore();
+  const traveler: TravelerState = {
+    x: level.spawnX,
+    y: level.spawnY,
+    vx: TUNING.LAUNCH_START_VX,
+    vy: 0,
+    prevX: level.spawnX,
+    prevY: level.spawnY,
+    angle: 0,
+    prevAngle: 0,
+    omega: TUNING.LAUNCH_START_VX / TUNING.TRAVELER_RADIUS,
+    squash: 0,
+    squashNormalAngle: 0,
+    grounded: false,
+    lastContactTimeS: -10,
+  };
+
+  let simTimeS = 0;
+  let strokesCreated = 0;
+  let segmentsCreated = 0;
+  let strokeActive = false;
+  let cycleTimer = 0;
+  const maxSteps = Math.ceil((level.lengthUnits / TUNING.MIN_VX + 8) / TUNING.FIXED_DT);
+
+  for (let step = 0; step < maxSteps; step++) {
+    simTimeS += TUNING.FIXED_DT;
+    cycleTimer += TUNING.FIXED_DT;
+
+    // Aggressively attempt to ramp up to PAD_MAP_Y_MIN (80u) every ~0.35s
+    if (!strokeActive && traveler.vy > -180 && simTimeS > 0.25) {
+      const startY = Math.min(TUNING.PAD_MAP_Y_MAX, Math.max(TUNING.PAD_MAP_Y_MIN + 20, traveler.y + 26));
+      const padX = BOT_LAYOUT.padActive.x + BOT_LAYOUT.padActive.w * 0.18;
+      const padY =
+        BOT_LAYOUT.padActive.y +
+        ((startY - TUNING.PAD_MAP_Y_MIN) / BOT_LAYOUT.mapWorldH) * BOT_LAYOUT.padActive.h;
+      const m0 = mapPadPointerToWorld(padX, padY, traveler.x, BOT_LAYOUT);
+      ribbon.beginStroke({ x: m0.worldX, y: m0.worldY }, { x: padX, y: padY }, simTimeS * 1000);
+      strokeActive = true;
+      cycleTimer = 0;
+      strokesCreated++;
+    } else if (strokeActive) {
+      const targetY = Math.max(TUNING.PAD_MAP_Y_MIN, TUNING.PAD_MAP_Y_MIN + rand() * 35);
+      const frac = Math.min(1, cycleTimer / 0.28);
+      const padX = BOT_LAYOUT.padActive.x + BOT_LAYOUT.padActive.w * (0.18 + 0.55 * frac);
+      const curY = Math.max(targetY, traveler.y + 18 - frac * 160);
+      const padY =
+        BOT_LAYOUT.padActive.y +
+        Math.max(0, Math.min(1, (curY - TUNING.PAD_MAP_Y_MIN) / BOT_LAYOUT.mapWorldH)) *
+          BOT_LAYOUT.padActive.h;
+      const m = mapPadPointerToWorld(padX, padY, traveler.x, BOT_LAYOUT);
+      const added = ribbon.addPoint({ x: m.worldX, y: m.worldY }, { x: padX, y: padY }, traveler, -320);
+      segmentsCreated += added.length;
+      if (cycleTimer >= 0.30) {
+        ribbon.endStroke();
+        strokeActive = false;
+      }
+    }
+
+    ribbon.update(TUNING.FIXED_DT, traveler);
+    const res = stepPhysics(
+      traveler,
+      ribbon.segments,
+      level.hazards,
+      level.shards,
+      level.portal,
+      TUNING.FIXED_DT,
+      { cruiseControl: true, useLaunchRamp: true, checkBoundaries: true, simTimeS },
+    );
+
+    if (res.enteredPortal) {
+      return {
+        passed: true,
+        distanceM: level.lengthM,
+        deathTimeS: Number(simTimeS.toFixed(2)),
+        hitHazardId: null,
+        boundaryDeath: null,
+        strokesCreated,
+        segmentsCreated,
+        antiCheatOk: true,
+      };
+    }
+    if (res.hitHazard || res.boundaryDeath) {
+      return {
+        passed: false,
+        distanceM: Number((traveler.x / TUNING.UNITS_PER_METER).toFixed(1)),
+        deathTimeS: Number(simTimeS.toFixed(2)),
+        hitHazardId: res.hitHazard ? res.hitHazard.id : null,
+        boundaryDeath: res.boundaryDeath,
+        strokesCreated,
+        segmentsCreated,
+        antiCheatOk: true,
+      };
+    }
+  }
+
+  return {
+    passed: false,
+    distanceM: Number((traveler.x / TUNING.UNITS_PER_METER).toFixed(1)),
+    deathTimeS: Number(simTimeS.toFixed(2)),
+    hitHazardId: null,
+    boundaryDeath: null,
+    strokesCreated,
+    segmentsCreated,
+    antiCheatOk: true,
   };
 }

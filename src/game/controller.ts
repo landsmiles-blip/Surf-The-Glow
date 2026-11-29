@@ -31,7 +31,7 @@ export type GamePhase = 'ready' | 'playing' | 'warping' | 'dying' | 'dead' | 'co
 
 export interface HudElements {
   canvas: HTMLCanvasElement;
-  dimBadge: HTMLElement;
+  dialogRealmBadge: HTMLElement;
   shardCount: HTMLElement;
   shopBtn: HTMLButtonElement;
   muteBtn: HTMLButtonElement;
@@ -261,13 +261,13 @@ export class RiftlineController {
     return {
       x: this.level.spawnX,
       y: this.level.spawnY,
-      vx: TUNING.BASE_VX,
+      vx: TUNING.LAUNCH_START_VX,
       vy: 0,
       prevX: this.level.spawnX,
       prevY: this.level.spawnY,
       angle: 0,
       prevAngle: 0,
-      omega: TUNING.BASE_VX / TUNING.TRAVELER_RADIUS,
+      omega: TUNING.LAUNCH_START_VX / TUNING.TRAVELER_RADIUS,
       squash: 0,
       squashNormalAngle: 0,
       grounded: false,
@@ -598,16 +598,16 @@ export class RiftlineController {
       const goBonus = this.pendingBonusAfterLevel !== null;
       const nextNum = goBonus ? this.pendingBonusAfterLevel! : this.levelNumber + 1;
       this.pendingBonusAfterLevel = null;
-      // Natural portal transition -> delegate interstitial timing to Playgama Bridge
+      // Natural portal transition -> delegate interstitial timing to Playgama Bridge; start hovering until first touch
       this.bridge.requestInterstitial(() => {
-        this.loadLevel(nextNum, null, false, goBonus);
+        this.loadLevel(nextNum, null, true, goBonus);
       });
     });
 
     this.hud.completeReplayBtn.addEventListener('click', () => {
       this.pendingBonusAfterLevel = null;
       this.bridge.requestInterstitial(() => {
-        this.loadLevel(this.levelNumber, null, false, this.isBonusRift);
+        this.loadLevel(this.levelNumber, null, true, this.isBonusRift);
       });
     });
 
@@ -782,7 +782,7 @@ export class RiftlineController {
           this.audio.duckCrashEcho();
           this.sessionRetries++;
           const launchRetry = () => {
-            this.loadLevel(this.levelNumber, 0, false, this.isBonusRift);
+            this.loadLevel(this.levelNumber, 0, true, this.isBonusRift);
             this.telemetry.setCurrentRetryLatency(Math.round(performance.now() - t0));
           };
           // Interstitials NEVER fire on first 3 retries (D013)
@@ -1031,8 +1031,6 @@ export class RiftlineController {
     if (nextTier > this.lastMilestoneTier && nextTier !== 0) {
       this.lastMilestoneTier = nextTier;
       this.audio.triggerMilestone(nextTier);
-      const pct = nextTier * 25;
-      const mMark = Math.round(this.level.lengthM * (pct / 100));
       this.particles.spawnShockRing(
         this.traveler.x,
         this.traveler.y,
@@ -1040,12 +1038,6 @@ export class RiftlineController {
         TUNING.TRAVELER_RADIUS * 3.4,
         '#FFFFFF',
         2.2,
-      );
-      this.particles.spawnFloatingText(
-        this.traveler.x,
-        this.traveler.y - 26,
-        `${pct}% · ${mMark}m`,
-        '#FFFFFF',
       );
     }
 
@@ -1062,19 +1054,15 @@ export class RiftlineController {
       dt,
       {
         cruiseControl: true,
+        useLaunchRamp: true,
         checkBoundaries: !inSafeCushion,
         simTimeS: this.simTimeS,
       },
     );
 
-    if (inSafeCushion) {
-      if (this.traveler.y > TUNING.PLAYFIELD_FLOOR_Y - 12) {
-        this.traveler.y = TUNING.PLAYFIELD_FLOOR_Y - 12;
-        this.traveler.vy = -Math.abs(this.traveler.vy) * 0.45 - 120;
-      } else if (this.traveler.y < TUNING.PLAYFIELD_CEILING_Y + 12) {
-        this.traveler.y = TUNING.PLAYFIELD_CEILING_Y + 12;
-        this.traveler.vy = Math.abs(this.traveler.vy) * 0.35 + 60;
-      }
+    if (inSafeCushion && this.traveler.y > TUNING.PLAYFIELD_FLOOR_Y - 12) {
+      this.traveler.y = TUNING.PLAYFIELD_FLOOR_Y - 12;
+      this.traveler.vy = -Math.abs(this.traveler.vy) * 0.45 - 120;
     }
 
     this.trailTick++;
@@ -1111,12 +1099,6 @@ export class RiftlineController {
             '#FFFFFF',
             1.8,
           );
-          this.particles.spawnFloatingText(
-            this.traveler.x,
-            this.traveler.y - 22,
-            '+AIR CATCH',
-            '#FFFFFF',
-          );
         }
       }
     } else {
@@ -1146,7 +1128,6 @@ export class RiftlineController {
         if (dx * dx + dy * dy <= nearR * nearR) {
           this.nearMissAwarded.add(h.id);
           this.particles.spawnShockRing(this.traveler.x, this.traveler.y, 8, 34, palette.travelerRing, 1.5);
-          this.particles.spawnFloatingText(this.traveler.x, this.traveler.y - 18, '+CLOSE!', palette.travelerRing);
         }
       }
     }
@@ -1405,7 +1386,7 @@ export class RiftlineController {
 
   private syncHudLabels(): void {
     const palette = getDimensionPalette(this.levelNumber, this.isBonusRift);
-    this.hud.dimBadge.textContent = this.isBonusRift
+    this.hud.dialogRealmBadge.textContent = this.isBonusRift
       ? `Bonus · ${palette.name}`
       : `L${this.levelNumber} · ${palette.name}`;
     const wallet = this.bridge.getSave().totalShards;

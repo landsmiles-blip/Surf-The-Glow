@@ -26,7 +26,58 @@ export interface LevelDifficultyMetrics {
   nVertDelta: number;
   nLength: number;
   D: number;
+  levelOpenSkyPct: number;
+  minFrameOpenSkyPct: number;
+  firstHazardEdgeM: number;
+  signatureSetPieceCount: number;
   encounters: EncounterCorridor[];
+}
+
+export function estimateHazardAreaU2(h: Hazard): number {
+  switch (h.kind) {
+    case 'monolith':
+      return h.width * h.height;
+    case 'l_shard': {
+      const arm = h.width * TUNING.L_SHARD_ARM_RATIO;
+      return arm * h.height + (h.width - arm) * arm;
+    }
+    case 'orb':
+    case 'comet': {
+      const r = h.width * TUNING.ORB_RADIUS_RATIO;
+      return Math.PI * r * r;
+    }
+    case 'crystal_cross':
+      return Math.max(0, 2 * h.width * h.height - h.height * h.height);
+    case 'twin_petal':
+      return h.width * h.height * 1.76;
+    case 'stalactite':
+      return (
+        h.height * 0.54 * h.width +
+        h.height * 0.46 * h.width * TUNING.STALACTITE_TIP_WIDTH_RATIO
+      );
+    case 'pendulum': {
+      const bobR = h.width * 0.5;
+      return Math.PI * bobR * bobR + h.height * TUNING.PENDULUM_ROD_HALF_WIDTH_U * 2;
+    }
+    case 'pulse_ring': {
+      const effR = h.width * 0.5 * (1 + (h.pulseAmp ?? 0) * 0.5);
+      return Math.PI * effR * effR;
+    }
+  }
+}
+
+function hazardHalfSpanX(h: Hazard): number {
+  switch (h.kind) {
+    case 'pendulum':
+      return h.height * Math.sin(Math.min(Math.PI * 0.48, h.swingAmp ?? 0.25)) + h.width * 0.5;
+    case 'crystal_cross':
+    case 'twin_petal':
+      return h.width * 0.5;
+    case 'pulse_ring':
+      return h.width * 0.5 * (1 + (h.pulseAmp ?? 0));
+    default:
+      return h.width * 0.5;
+  }
 }
 
 function clamp01(v: number): number {
@@ -93,11 +144,7 @@ export function isHazardDynamic(h: Hazard): boolean {
   );
 }
 
-/**
- * Cluster hazards longitudinally (<= 120u apart) and compute each encounter's widest
- * unobstructed vertical safe corridor inside [PLAYFIELD_CEILING_Y, PLAYFIELD_FLOOR_Y].
- */
-export function computeEncounterCorridors(hazards: readonly Hazard[]): EncounterCorridor[] {
+function clusterHazards(hazards: readonly Hazard[]): Hazard[][] {
   if (hazards.length === 0) return [];
   const sorted = [...hazards].sort((a, b) => (a.meetX ?? a.x) - (b.meetX ?? b.x));
 
@@ -116,6 +163,16 @@ export function computeEncounterCorridors(hazards: readonly Hazard[]): Encounter
       }
     }
   }
+  return clusters;
+}
+
+/**
+ * Cluster hazards longitudinally (<= 120u apart) and compute each encounter's widest
+ * unobstructed vertical safe corridor inside [PLAYFIELD_CEILING_Y, PLAYFIELD_FLOOR_Y].
+ */
+export function computeEncounterCorridors(hazards: readonly Hazard[]): EncounterCorridor[] {
+  const clusters = clusterHazards(hazards);
+  if (clusters.length === 0) return [];
 
   const ceiling: number = TUNING.PLAYFIELD_CEILING_Y;
   const floor: number = TUNING.PLAYFIELD_FLOOR_Y;
@@ -198,10 +255,43 @@ export function computeLevelDifficulty(params: {
   );
 
   const encounters = computeEncounterCorridors(hazards);
+  const clusters = clusterHazards(hazards);
+  const signatureSetPieceCount = clusters.filter((c) => c.length >= 2).length;
+
   let minGapU = TUNING.PLAYFIELD_FLOOR_Y - TUNING.PLAYFIELD_CEILING_Y;
   for (const enc of encounters) {
     if (enc.gapU < minGapU) minGapU = enc.gapU;
   }
+
+  const lengthUnits = lengthM * TUNING.UNITS_PER_METER;
+  let totalAreaU2 = 0;
+  let minEdgeX = lengthUnits;
+  const cachedSpans = hazards.map((h) => {
+    const area = estimateHazardAreaU2(h);
+    totalAreaU2 += area;
+    const cx = h.meetX ?? h.x;
+    const hw = hazardHalfSpanX(h);
+    const leftEdge = cx - hw;
+    if (leftEdge < minEdgeX) minEdgeX = leftEdge;
+    return { area, leftEdge, rightEdge: cx + hw };
+  });
+
+  const levelOpenSkyPct = clamp01(1 - totalAreaU2 / (lengthUnits * TUNING.WORLD_HEIGHT));
+  const frameArea = TUNING.WORLD_WIDTH * TUNING.WORLD_HEIGHT;
+  let minFrameOpenSkyPct = 1;
+  const maxWinX = Math.max(0, lengthUnits - TUNING.WORLD_WIDTH);
+  for (let wx = 0; wx <= maxWinX; wx += 40) {
+    const wxEnd = wx + TUNING.WORLD_WIDTH;
+    let visArea = 0;
+    for (const s of cachedSpans) {
+      if (s.rightEdge >= wx && s.leftEdge <= wxEnd) {
+        visArea += s.area;
+      }
+    }
+    const open = clamp01(1 - visArea / frameArea);
+    if (open < minFrameOpenSkyPct) minFrameOpenSkyPct = open;
+  }
+  const firstHazardEdgeM = minEdgeX / TUNING.UNITS_PER_METER;
 
   const minClearanceRatio = minGapU / TUNING.DIFFICULTY_TRAVELER_DIAMETER_U;
   const invLoose = 1 / TUNING.DIFFICULTY_CLEARANCE_LOOSE;
@@ -257,6 +347,10 @@ export function computeLevelDifficulty(params: {
     nVertDelta,
     nLength,
     D,
+    levelOpenSkyPct,
+    minFrameOpenSkyPct,
+    firstHazardEdgeM,
+    signatureSetPieceCount,
     encounters,
   };
 }

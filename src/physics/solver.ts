@@ -366,7 +366,9 @@ export function circleIntersectsHazard(
 export interface StepOptions {
   /** Maintain cruising BASE_VX during gameplay (disable in pure drop/rest physics unit tests) */
   cruiseControl?: boolean;
-  /** Enforce ceiling/floor death boundaries */
+  /** Apply 2.5s fair launch ramp (155 -> 235 u/s) from simTimeS = 0 (D016) */
+  useLaunchRamp?: boolean;
+  /** Enforce floor death boundary (open-sky soft ceiling allows soaring up to -220u) */
   checkBoundaries?: boolean;
   /** Current simulation time in seconds */
   simTimeS?: number;
@@ -390,6 +392,7 @@ export function stepPhysics(
   opts: StepOptions = {},
 ): StepResult {
   const cruiseControl = opts.cruiseControl ?? true;
+  const useLaunchRamp = opts.useLaunchRamp ?? true;
   const checkBoundaries = opts.checkBoundaries ?? true;
   const simTimeS = opts.simTimeS ?? 0;
 
@@ -424,11 +427,27 @@ export function stepPhysics(
     }
   }
 
-  // 2. Apply gravity, optional portal magnetic pull, and gentle horizontal cruise regulation
+  // 2. Apply gravity, open-sky progressive return pull, portal pull, and cruise ramp regulation
   traveler.vy += TUNING.GRAVITY * dt;
 
+  if (traveler.y < 0) {
+    const above = -traveler.y;
+    const u = Math.max(0, Math.min(1, above / Math.abs(TUNING.OPEN_SKY_MAX_Y)));
+    traveler.vy += TUNING.OPEN_SKY_RETURN_GRAVITY * u * u * dt;
+    if (traveler.vy < 0) {
+      traveler.vy *= Math.exp(-TUNING.OPEN_SKY_UPWARD_DAMP * u * dt);
+    }
+  }
+
   if (cruiseControl) {
-    const vxErr = TUNING.BASE_VX - traveler.vx;
+    let targetVx = TUNING.BASE_VX;
+    if (useLaunchRamp && TUNING.LAUNCH_RAMP_DURATION_S > 0) {
+      const rampT = Math.max(0, Math.min(1, simTimeS / TUNING.LAUNCH_RAMP_DURATION_S));
+      const ease = rampT * rampT * (3 - 2 * rampT);
+      targetVx =
+        TUNING.LAUNCH_START_VX + (TUNING.BASE_VX - TUNING.LAUNCH_START_VX) * ease;
+    }
+    const vxErr = targetVx - traveler.vx;
     traveler.vx += vxErr * TUNING.VX_CRUISE_STIFFNESS * dt;
     if (traveler.vx < TUNING.MIN_VX) traveler.vx = TUNING.MIN_VX;
     else if (traveler.vx > TUNING.MAX_VX) traveler.vx = TUNING.MAX_VX;
@@ -715,6 +734,12 @@ export function stepPhysics(
     traveler.omega *= Math.pow(0.92, dt * 60);
   }
 
+  // Open-sky soft altitude cap (-220u): prevent escaping bounds without lethal ceiling death
+  if (traveler.y < TUNING.OPEN_SKY_MAX_Y) {
+    traveler.y = TUNING.OPEN_SKY_MAX_Y;
+    if (traveler.vy < 0) traveler.vy = 0;
+  }
+
   // Advance cosmetic rotation & squash spring recovery (120ms damped decay)
   traveler.angle += traveler.omega * dt;
   if (traveler.squash > 1e-4) {
@@ -770,9 +795,8 @@ export function stepPhysics(
     }
 
     if (!hitHazard && checkBoundaries) {
-      if (traveler.y < TUNING.PLAYFIELD_CEILING_Y) {
-        boundaryDeath = 'ceiling';
-      } else if (traveler.y > TUNING.PLAYFIELD_FLOOR_Y) {
+      // Open-sky D016 removes ceiling death; only falling below floor is lethal
+      if (traveler.y > TUNING.PLAYFIELD_FLOOR_Y) {
         boundaryDeath = 'floor';
       }
     }

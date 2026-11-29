@@ -25,7 +25,7 @@ function getHud(): HudElements {
   };
   return {
     canvas: byId<HTMLCanvasElement>('game-canvas'),
-    dimBadge: byId<HTMLElement>('hud-dim'),
+    dialogRealmBadge: byId<HTMLElement>('dialog-realm-badge'),
     shardCount: byId<HTMLElement>('hud-shards'),
     shopBtn: byId<HTMLButtonElement>('btn-shop'),
     muteBtn: byId<HTMLButtonElement>('btn-mute'),

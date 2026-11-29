@@ -1,6 +1,6 @@
 /**
- * Single Source of Truth for Surf The Glow (Riftline) — Locked D001–D015.
- * Every physics, layout, audio, visual contrast, skin, realm, and difficulty constant lives here.
+ * Single Source of Truth for Surf The Glow (Riftline) — Locked D001–D016.
+ * Every physics, layout, audio, visual contrast, skin, realm, open-sky, and difficulty constant lives here.
  * Snapshotted automatically into every dev telemetry export.
  */
 
@@ -65,32 +65,38 @@ export interface RealmPalette {
 }
 
 export const TUNING = {
-  // World & Units (C1.6, C2.1)
+  // World & Units (C1.6, C2.1, D016)
   WORLD_WIDTH: 720,
   WORLD_HEIGHT: 1000,
-  TRAVELER_VIEWPORT_X: 200, // ~1.96s look-ahead at BASE_VX = 265
+  TRAVELER_VIEWPORT_X: 200, // ~2.21s look-ahead at BASE_VX = 235
   UNITS_PER_METER: 10, // 1m = 10u
   LEVEL_LENGTH_M: 600, // Baseline reference length (levels vary 550m–800m on Sawtooth curve)
   LEVEL_LENGTH_MIN_M: 550,
   LEVEL_LENGTH_MAX_M: 800,
   BONUS_RIFT_LENGTH_M: 450, // Zero-death tension-release shard tunnel
   BONUS_RIFT_INTERVAL: 3, // Every 3rd level (L3, L6, L9, L12, L15, L18, L21...)
+  RUNWAY_SAFE_M: 100, // Hazard-free fair launch runway (~4.5s) on every level L2+ (D016)
   ONBOARDING_SAFE_M: 150, // Level 1 zero-death onboarding zone (0–150m)
   PORTAL_HEIGHT: 260,
   PORTAL_PULL_RADIUS: 65,
   PORTAL_WARP_DURATION_S: 0.6,
 
-  // Physics (C1 — D007 constant across all Dimensions)
+  // Physics (C1 — D007 constant across all Dimensions, D016 Open-Sky + Launch Ramp)
   FIXED_DT: 1 / 120,
   MAX_FRAME_DT: 0.05,
   TRAVELER_RADIUS: 17,
   RIBBON_RADIUS: 3.5,
-  BASE_VX: 265,
-  MIN_VX: 185,
-  MAX_VX: 390,
+  BASE_VX: 235,
+  LAUNCH_START_VX: 155,
+  LAUNCH_RAMP_DURATION_S: 2.5, // Smooth 2.5s ramp 155 -> 235 u/s (D016)
+  MIN_VX: 150,
+  MAX_VX: 360,
   VX_CRUISE_STIFFNESS: 2.2,
   GRAVITY: 590,
   MAX_SPEED: 1400, // |v| <= 1400 u/s
+  OPEN_SKY_MAX_Y: -220, // Soft-return open-sky altitude limit above top edge (D016)
+  OPEN_SKY_RETURN_GRAVITY: 2600, // Progressive quadratic gravity pull when y < 0
+  OPEN_SKY_UPWARD_DAMP: 3.5, // Smooth upward velocity damping above y = 0
   RIBBON_RESTITUTION: 0.30, // Crisp bounce strictly gated > 60 u/s (H2′ safe)
   RESTITUTION_SPEED_THRESHOLD: 60,
   RIBBON_WHIP_TRANSFER_K: 0.42,
@@ -104,7 +110,7 @@ export const TUNING = {
   RIBBON_SNAKE_MAX_ARC_U: 420,
   MIN_SEGMENT_DIST: 10, // u
   SPAWN_CLEAR_MARGIN: 2,
-  PLAYFIELD_CEILING_Y: 26,
+  PLAYFIELD_CEILING_Y: 26, // Reference upper playfield frame margin (non-lethal under D016)
   PLAYFIELD_FLOOR_Y: 982,
 
   // Hazard & Collectible Geometry Ratios (Single Source of Truth for Solver + Renderer)
@@ -116,7 +122,7 @@ export const TUNING = {
   HAZARD_HITBOX_FORGIVENESS_U: 2,
   SHARD_RADIUS_U: 14,
 
-  // Difficulty Formula D(L) Constants (Locked D014 / D015)
+  // Difficulty Formula D(L) & Open-Sky Constants (Locked D014 / D015 / D016)
   HANDCRAFTED_LEVEL_COUNT: 20,
   DIFFICULTY_TRAVELER_DIAMETER_U: 36, // Locked formula denominator constant
   MIN_CLEARANCE_RATIO: 3.2, // >= 3.2x (115.2u min vertical corridor)
@@ -127,6 +133,9 @@ export const TUNING = {
   DIFFICULTY_SLOPE_MIN: 0.10,
   DIFFICULTY_SLOPE_MAX: 0.65,
   DIFFICULTY_ENCOUNTER_CLUSTER_U: 120,
+  OPEN_SKY_MIN_FRAME_PCT: 0.80, // >= 80% open sky per 720x1000 frame (D016)
+  OPEN_SKY_MIN_LEVEL_PCT: 0.85, // >= 85% open sky across full level (D016)
+  MAX_SIGNATURE_SETPIECES_PER_LEVEL: 2, // Strict 1-2 large set-piece cap (D016)
 
   // Visual Juice (D008)
   SQUASH_MAX: 0.14,

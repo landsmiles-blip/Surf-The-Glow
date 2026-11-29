@@ -2,16 +2,18 @@
  * H2′ — Seeded Deterministic 10^5-Trial Physics Fuzz Harness (Source 07 / C1, C5).
  *
  * Covers:
- *  - Class A (60,000 trials): Ball speed up to 1400 u/s at angles -80°..+80° vs non-ghost segments
+ *  - Class A (55,000 trials): Ball speed up to 1400 u/s at angles -80°..+80° vs non-ghost segments
  *  - Class B (15,000 trials): Ribbon head flicks up to 10,000 u/s sweeping across traveler
  *  - Class C (15,000 trials): Segments spawned directly overlapping traveler + clear-to-solid transition
  *  - Class D ( 5,000 trials): Segment expiration (age >= 2.4s) under resting ball
  *  - Class E ( 5,000 trials): Multi-Hz (60/90/120/144 Hz + 16–70ms spikes) resting/rolling jitter RMS
+ *  - Class F ( 5,000 trials): Open-Sky soft-return ceiling (-220u) high-velocity upward launches (D016)
  *
  * Falsified if:
  *  - Any ball crosses a non-ghost segment without contact
  *  - Any spawn overlap produces |Δv| > 50 u/s
  *  - Resting vertical jitter > 0.5 u RMS
+ *  - Any Class F launch triggers a ceiling death, escapes y < -220u, or fails smooth return within 1.5s
  */
 
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -75,11 +77,14 @@ let ghostUnfreezeFailures = 0;
 let fadeAnomalyFailures = 0;
 let maxSpeedViolations = 0;
 let worstRestingRms = 0;
+let ceilingDeathFailures = 0;
+let softCapViolationFailures = 0;
+let softReturnFailures = 0;
 
 // ---------------------------------------------------------------------------
-// Class A: 60,000 high-speed swept impact trials (up to 1400 u/s, -80°..+80°)
+// Class A: 55,000 high-speed swept impact trials (up to 1400 u/s, -80°..+80°)
 // ---------------------------------------------------------------------------
-const CLASS_A_TRIALS = 60_000;
+const CLASS_A_TRIALS = 55_000;
 for (let i = 0; i < CLASS_A_TRIALS; i++) {
   totalTrials++;
   const segAngle = ((rand() * 160 - 80) * Math.PI) / 180;
@@ -305,6 +310,40 @@ for (let i = 0; i < CLASS_E_TRIALS; i++) {
   if (rms > worstRestingRms) worstRestingRms = rms;
 }
 
+// ---------------------------------------------------------------------------
+// Class F: 5,000 Open-Sky Soft Ceiling (-220u) High-Velocity Stress Trials (D016)
+// ---------------------------------------------------------------------------
+const CLASS_F_TRIALS = 5_000;
+for (let i = 0; i < CLASS_F_TRIALS; i++) {
+  totalTrials++;
+  const startY = -180 + rand() * 220; // [-180u, +40u]
+  const startVy = -100 - rand() * 1300; // [-1400, -100] u/s
+  const traveler = makeTraveler(200, startY, TUNING.BASE_VX, startVy);
+  let returnedBelowZero = false;
+
+  for (let s = 0; s < 180; s++) {
+    const res = stepPhysics(traveler, [], [], [], null, TUNING.FIXED_DT, {
+      cruiseControl: true,
+      useLaunchRamp: false,
+      checkBoundaries: true,
+      simTimeS: s * TUNING.FIXED_DT,
+    });
+    if (res.boundaryDeath === 'ceiling') ceilingDeathFailures++;
+    if (traveler.y < TUNING.OPEN_SKY_MAX_Y - 1e-6 || !Number.isFinite(traveler.y)) {
+      softCapViolationFailures++;
+    }
+    const spd = Math.hypot(traveler.vx, traveler.vy);
+    if (spd > TUNING.MAX_SPEED + 1e-3 || !Number.isFinite(spd)) {
+      maxSpeedViolations++;
+    }
+    if (traveler.y >= 0 && traveler.vy > 0) {
+      returnedBelowZero = true;
+      break;
+    }
+  }
+  if (!returnedBelowZero && traveler.y < 0) softReturnFailures++;
+}
+
 const elapsedMs = Math.round(performance.now() - tStart);
 const passed =
   totalTrials === 100_000 &&
@@ -313,7 +352,10 @@ const passed =
   ghostUnfreezeFailures === 0 &&
   fadeAnomalyFailures === 0 &&
   maxSpeedViolations === 0 &&
-  worstRestingRms <= 0.5;
+  worstRestingRms <= 0.5 &&
+  ceilingDeathFailures === 0 &&
+  softCapViolationFailures === 0 &&
+  softReturnFailures === 0;
 
 const report = {
   gate: "H2'",
@@ -325,6 +367,7 @@ const report = {
     classC_spawnOverlaps: CLASS_C_TRIALS,
     classD_fadeUnderResting: CLASS_D_TRIALS,
     classE_multiHzJitter: CLASS_E_TRIALS,
+    classF_openSkySoftCeiling: CLASS_F_TRIALS,
   },
   metrics: {
     tunnelingFailures,
@@ -334,6 +377,9 @@ const report = {
     fadeAnomalyFailures,
     maxSpeedViolations,
     worstRestingRms: Number(worstRestingRms.toFixed(6)),
+    ceilingDeathFailures,
+    softCapViolationFailures,
+    softReturnFailures,
     elapsedMs,
   },
   thresholds: {

@@ -177,11 +177,17 @@ try {
     const modeOk = L.mode === 'bottom-pad' && padDirectlyBelow && fullWidthDeck;
 
     const hudCheck = await page.evaluate(({ vw, vh }) => {
+      const noDimBadge = document.getElementById('hud-dim') === null;
       const items = [...document.querySelectorAll('.hud-bar .hud-pill, .hud-bar .hud-btn')];
       const rects = items.map((el) => {
         const r = el.getBoundingClientRect();
         return { id: el.id, left: r.left, right: r.right, top: r.top, bottom: r.bottom };
       });
+      const hasFourMinimalControls =
+        items.length === 4 &&
+        ['btn-pause', 'btn-shop', 'btn-mute', 'hud-shards'].every((id) =>
+          rects.some((r) => r.id === id),
+        );
       const inBounds = rects.every((r) => r.left >= -0.5 && r.right <= vw + 0.5 && r.top >= -0.5 && r.bottom <= vh + 0.5);
       let noHudOverlap = true;
       for (let i = 0; i < rects.length; i++) {
@@ -192,7 +198,7 @@ try {
           if (!sep) noHudOverlap = false;
         }
       }
-      return { inBounds, noHudOverlap };
+      return { inBounds: inBounds && noDimBadge && hasFourMinimalControls, noHudOverlap };
     }, { vw: vp.w, vh: vp.h });
 
     viewportResults.push({
