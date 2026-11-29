@@ -53,7 +53,16 @@ export interface TravelerState {
   lastContactTimeS: number;
 }
 
-export type HazardKind = 'monolith' | 'l_shard' | 'orb' | 'crystal_cross' | 'twin_petal';
+export type HazardKind =
+  | 'monolith'
+  | 'l_shard'
+  | 'orb'
+  | 'crystal_cross'
+  | 'twin_petal'
+  | 'stalactite'
+  | 'pendulum'
+  | 'comet'
+  | 'pulse_ring';
 
 export interface Hazard {
   id: string;
@@ -64,13 +73,16 @@ export interface Hazard {
    * Shape dimensions (in world units u):
    * - monolith: width x height OBB
    * - l_shard: outer bounding box width x height (arm thickness = width * L_SHARD_ARM_RATIO)
-   * - orb: circular projectile diameter (collider radius = width * ORB_RADIUS_RATIO)
+   * - orb / comet: circular projectile diameter (collider radius = width * ORB_RADIUS_RATIO)
    * - crystal_cross: armLength (width) x armThickness (height)
    * - twin_petal: bladeLength (width) x bladeThickness (height)
+   * - stalactite: baseWidth (width) x spireHeight (height)
+   * - pendulum: bobDiameter (width) x armLength (height), pivoted at (x, y)
+   * - pulse_ring: baseDiameter (width), pulsing radius = (width * 0.5) * (1 + pulseAmp * sin(...))
    */
   width: number;
   height: number;
-  /** Optional horizontal/vertical velocity (u/s); negative vx for incoming orbs */
+  /** Optional horizontal/vertical velocity (u/s); negative vx for incoming orbs/comets */
   vx: number;
   vy: number;
   baseY: number;
@@ -80,6 +92,16 @@ export interface Hazard {
   /** Rotation angle and angular velocity (rad, rad/s) */
   angle: number;
   angularSpeed: number;
+  /** Pendulum swing parameters (angle = baseAngle + sin(t*oscFreq + oscPhase)*swingAmp) */
+  baseAngle?: number;
+  swingAmp?: number;
+  /** Pulse ring breathing parameters */
+  pulseAmp?: number;
+  liveRadius?: number;
+  /** Nominal encounter X for D(L) geometry clustering (horizontal projectiles) */
+  meetX?: number;
+  /** Ceiling vs floor anchor orientation for stalactites/pendulums */
+  anchorTop?: boolean;
   /** Fairness telegraph & H3′ telemetry */
   telegraphShownAtMs: number | null;
   firstVisibleAtMs: number | null;

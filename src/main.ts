@@ -27,6 +27,7 @@ function getHud(): HudElements {
     canvas: byId<HTMLCanvasElement>('game-canvas'),
     dimBadge: byId<HTMLElement>('hud-dim'),
     shardCount: byId<HTMLElement>('hud-shards'),
+    shopBtn: byId<HTMLButtonElement>('btn-shop'),
     muteBtn: byId<HTMLButtonElement>('btn-mute'),
     pauseBtn: byId<HTMLButtonElement>('btn-pause'),
     failCard: byId<HTMLElement>('overlay-fail'),
@@ -40,13 +41,18 @@ function getHud(): HudElements {
     completeTitle: byId<HTMLElement>('complete-title'),
     completeStars: byId<HTMLElement>('complete-stars'),
     completeUnlockBanner: byId<HTMLElement>('complete-unlock-banner'),
+    rewardedPanel: byId<HTMLElement>('rewarded-panel'),
+    multNeedle: byId<HTMLElement>('mult-needle'),
+    claimMultBtn: byId<HTMLButtonElement>('btn-claim-mult'),
     completeNextBtn: byId<HTMLButtonElement>('btn-next-dim'),
     completeReplayBtn: byId<HTMLButtonElement>('btn-replay-dim'),
     pauseDialog: byId<HTMLDialogElement>('pause-dialog'),
     resumeBtn: byId<HTMLButtonElement>('btn-resume'),
+    shopWallet: byId<HTMLElement>('shop-wallet'),
+    skinShopList: byId<HTMLElement>('skin-shop-list'),
+    realmList: byId<HTMLElement>('realm-list'),
+    infiniteLoopBtn: byId<HTMLButtonElement>('btn-infinite-loop'),
     handToggleBtn: byId<HTMLButtonElement>('btn-hand-toggle'),
-    dim1Btn: byId<HTMLButtonElement>('btn-dim-1'),
-    dim2Btn: byId<HTMLButtonElement>('btn-dim-2'),
     exportTelemetryBtn: byId<HTMLButtonElement>('btn-export-telemetry'),
   };
 }
@@ -56,7 +62,7 @@ function getHud(): HudElements {
  * 1. Splash painted (static HTML splash already visible before JS finishes)
  * 2. await bridge.initialize()  (Bridge fires firstFrameReady internally)
  * 3. Read initial bridge.platform.isAudioEnabled
- * 4. await storage.load()       (sets saveLoaded = true, migrates v1->v2)
+ * 4. await storage.load()       (sets saveLoaded = true, migrates v1/v2->v3)
  * 5. Build world & audio engine
  * 6. Render first playable frame
  * 7. bridge.platform.sendMessage('game_ready')

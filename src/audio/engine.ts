@@ -1,4 +1,9 @@
-import { getDimensionPalette, TUNING } from '../tuning.ts';
+import {
+  getDimensionAudioSpec,
+  TUNING,
+  type DimensionAudioSpec,
+  type DimensionId,
+} from '../tuning.ts';
 
 export type MusicMode = 'ready' | 'playing' | 'dead';
 
@@ -131,24 +136,7 @@ function createPinkNoiseBuffer(ctx: BaseAudioContext, durationS: number): AudioB
   return buffer;
 }
 
-// Warm filtered 16-step Lydian melodic pulse arpeggio (Stage 2+ = 8ths, Stage 3+ = full 16ths)
-const D1_PULSE_ARP: readonly number[] = [0, 4, 2, 7, 4, 6, 2, 5, 0, 4, 3, 7, 4, 6, 5, 4];
-const D2_PULSE_ARP: readonly number[] = [0, 4, 6, 7, 3, 7, 4, 2, 0, 5, 6, 7, 4, 6, 7, 5];
-
-// Soaring Stage-4 (450m -> 600m Portal Crescendo) celestial top-octave hook
-const D1_CRESCENDO_MOTIF: readonly number[] = [
-  4, -1, -1, 6, -1, -1, 7, -1, -1, -1, 6, -1, 4, -1, 2, -1,
-  3, -1, -1, 4, -1, -1, 7, -1, -1, -1, 5, -1, 4, -1, -1, -1,
-  2, -1, -1, 4, -1, -1, 6, -1, -1, -1, 7, -1, 6, -1, 4, -1,
-  5, -1, -1, 4, -1, -1, 6, -1, -1, -1, 7, -1, -1, -1, -1, -1,
-];
-
-const D2_CRESCENDO_MOTIF: readonly number[] = [
-  4, -1, 6, -1, 7, -1, -1, 6, -1, 4, -1, -1, 2, -1, -1, -1,
-  3, -1, 4, -1, 7, -1, -1, 5, -1, 4, -1, 3, 4, -1, -1, -1,
-  2, -1, 4, -1, 6, -1, -1, 7, -1, 6, -1, 4, 5, -1, -1, -1,
-  6, -1, 7, -1, 4, -1, 6, -1, 7, -1, -1, -1, -1, -1, -1, -1,
-];
+// Melodic pulse patterns & crescendo motifs now live in Single Source of Truth (src/tuning.ts)
 
 /**
  * Cushion Acoustic Web Audio Engine + D012 Escalating Dynamic Melodic Pulse (118–124 BPM).
@@ -220,7 +208,12 @@ export class CushionAudioEngine {
   private audioEnabled = true;
   private paused = false;
   private userUnlocked = false;
-  private dimensionId: 1 | 2 = 1;
+  private dimensionId: DimensionId = 1;
+  private isBonusRift = false;
+
+  private getAudioSpec(): DimensionAudioSpec {
+    return getDimensionAudioSpec(this.dimensionId, this.isBonusRift);
+  }
 
   constructor(initialAudioEnabled = true, externalCtx?: BaseAudioContext) {
     this.audioEnabled = initialAudioEnabled;
@@ -242,9 +235,10 @@ export class CushionAudioEngine {
     return this.ctx ? this.ctx.state : 'uninitialized';
   }
 
-  setDimension(id: 1 | 2, atTime?: number): void {
-    const changed = this.dimensionId !== id;
+  setDimension(id: DimensionId, atTime?: number, isBonusRift = false): void {
+    const changed = this.dimensionId !== id || this.isBonusRift !== isBonusRift;
     this.dimensionId = id;
+    this.isBonusRift = isBonusRift;
     this.scaleStep = 0;
     this.surfApexStep = 0;
     if (changed) {
@@ -646,8 +640,8 @@ export class CushionAudioEngine {
     const padL = createStereoFeed(ctx, padMerger, 0.68, 0.32, now);
     const padR = createStereoFeed(ctx, padMerger, 0.32, 0.68, now);
 
-    const palette = getDimensionPalette(this.dimensionId);
-    const chord = palette.padChordHz[0];
+    const spec = this.getAudioSpec();
+    const chord = spec.padChordHz[0];
     const detunes = [-6, 5, -3];
 
     const padBusL = ctx.createGain();
@@ -698,7 +692,7 @@ export class CushionAudioEngine {
     // LAYER 3: Warm Filtered Melodic Pulse Arpeggio (blooms through warm LPF + stereo room space!)
     const arpOsc = ctx.createOscillator();
     arpOsc.setPeriodicWave(arpWave);
-    arpOsc.frequency.setValueAtTime(palette.scaleHz[0], now);
+    arpOsc.frequency.setValueAtTime(spec.scaleHz[0], now);
     const arpGain = ctx.createGain();
     arpGain.gain.setValueAtTime(0, now);
     arpGain.channelCount = 1;
@@ -712,7 +706,7 @@ export class CushionAudioEngine {
     // LAYER 4: Stage-4 Portal Crescendo Celestial Motif (450m -> 600m)
     const leadOsc = ctx.createOscillator();
     leadOsc.setPeriodicWave(leadWave);
-    leadOsc.frequency.setValueAtTime(palette.scaleHz[4] * 2, now);
+    leadOsc.frequency.setValueAtTime(spec.scaleHz[4] * 2, now);
     const leadGain = ctx.createGain();
     leadGain.gain.setValueAtTime(0, now);
     leadGain.channelCount = 1;
@@ -795,7 +789,7 @@ export class CushionAudioEngine {
         }
         while (this.nextStepTimeS < horizon) {
           this.scheduleMusicStep(this.seqStep, this.nextStepTimeS);
-          const bpm = getDimensionPalette(this.dimensionId).musicBpm;
+          const bpm = this.getAudioSpec().musicBpm;
           this.nextStepTimeS += 60 / bpm / 4;
           this.seqStep = (this.seqStep + 1) % 64;
         }
@@ -809,9 +803,9 @@ export class CushionAudioEngine {
    */
   scheduleMusicStep(step: number, t: number): void {
     if (!this.ctx) return;
-    const palette = getDimensionPalette(this.dimensionId);
-    const stepDurS = 60 / palette.musicBpm / 4;
-    const barIdx = Math.floor(step / 16) % palette.padChordHz.length;
+    const spec = this.getAudioSpec();
+    const stepDurS = 60 / spec.musicBpm / 4;
+    const barIdx = Math.floor(step / 16) % spec.padChordHz.length;
     const stepInBar = step % 16;
     const p = this.progressNorm;
 
@@ -820,7 +814,7 @@ export class CushionAudioEngine {
       this.updatePadChord(t);
     }
 
-    const chord = palette.padChordHz[barIdx];
+    const chord = spec.padChordHz[barIdx];
 
     // 1. Pillowy 4-on-the-floor heartbeat kick (active from 0m, slightly punchier as distance climbs)
     if (this.kickOsc && this.kickGain && stepInBar % 4 === 0) {
@@ -884,10 +878,10 @@ export class CushionAudioEngine {
           ? stepInBar % 2 === 0 // Energetic 8th-note pulse (150m -> 300m)
           : stepInBar % 4 === 0 || stepInBar === 10; // Inviting warm launch pulse (0m -> 150m)
     if (fireArp && this.arpOsc && this.arpGain && this.musicMode !== 'dead') {
-      const arpPattern = this.dimensionId === 1 ? D1_PULSE_ARP : D2_PULSE_ARP;
+      const arpPattern = spec.arpPattern;
       const noteIdx = arpPattern[stepInBar % arpPattern.length];
       if (noteIdx >= 0) {
-        const freq = palette.scaleHz[noteIdx % palette.scaleHz.length];
+        const freq = spec.scaleHz[noteIdx % spec.scaleHz.length];
         const stageGain = 0.055 + p * 0.065;
         const amp = stepInBar % 4 === 0 ? stageGain : stageGain * 0.74;
         const len = stepDurS * (p >= 0.5 ? 1.5 : 2.1);
@@ -905,11 +899,11 @@ export class CushionAudioEngine {
 
     // 5. Stage 4 (450m -> 600m Portal Crescendo): Soaring celestial harmonic top-line!
     if (p >= 0.72 && this.leadOsc && this.leadGain && this.musicMode === 'playing') {
-      const leadPattern = this.dimensionId === 1 ? D1_CRESCENDO_MOTIF : D2_CRESCENDO_MOTIF;
+      const leadPattern = spec.crescendoMotif;
       const leadIdx = leadPattern[step % leadPattern.length];
       if (leadIdx >= 0) {
         const lift = Math.min(1, (p - 0.7) / 0.22);
-        const freq = palette.scaleHz[leadIdx % palette.scaleHz.length] * 2;
+        const freq = spec.scaleHz[leadIdx % spec.scaleHz.length] * 2;
         const amp = 0.078 * lift;
         const len = Math.min(0.42, stepDurS * 3.0);
 
@@ -934,7 +928,7 @@ export class CushionAudioEngine {
       const p = Math.max(0, Math.min(1, (t - startS) / span));
       this.setProgress(p, t);
       this.scheduleMusicStep(step, t);
-      const bpm = getDimensionPalette(this.dimensionId).musicBpm;
+      const bpm = this.getAudioSpec().musicBpm;
       t += 60 / bpm / 4;
       step = (step + 1) % 64;
     }
@@ -943,8 +937,8 @@ export class CushionAudioEngine {
   private updatePadChord(atTime?: number): void {
     if (!this.ctx || this.padOscs.length === 0) return;
     const t = atTime ?? this.ctx.currentTime;
-    const palette = getDimensionPalette(this.dimensionId);
-    const chord = palette.padChordHz[this.padChordIdx % palette.padChordHz.length];
+    const spec = this.getAudioSpec();
+    const chord = spec.padChordHz[this.padChordIdx % spec.padChordHz.length];
     if (t <= 0.001) {
       for (let idx = 0; idx < this.padOscs.length; idx++) {
         this.padOscs[idx].frequency.setValueAtTime((chord[idx] ?? chord[0]) * 0.5, t);
@@ -1017,10 +1011,10 @@ export class CushionAudioEngine {
       }
     }
 
-    const palette = getDimensionPalette(this.dimensionId);
+    const spec = this.getAudioSpec();
     const apexPattern = [7, 5, 6, 7];
     const noteIndex = this.scaleStep < 7 ? this.scaleStep : apexPattern[this.surfApexStep];
-    const freq = palette.scaleHz[noteIndex % palette.scaleHz.length];
+    const freq = spec.scaleHz[noteIndex % spec.scaleHz.length];
 
     const velNorm = Math.min(1, normalSpeed / 700);
     const amp = Math.min(0.28, 0.11 + velNorm * 0.16);
@@ -1051,8 +1045,8 @@ export class CushionAudioEngine {
     if (!this.ctx || !this.shardVoice) return;
     if (!this.isOffline && !this.effectiveAudio) return;
     const t = atTime ?? this.ctx.currentTime;
-    const palette = getDimensionPalette(this.dimensionId);
-    const root = palette.scaleHz[4] * 1.5;
+    const spec = this.getAudioSpec();
+    const root = spec.scaleHz[4] * 1.5;
     const fifth = root * 1.498;
     const voice = this.shardVoice;
 
@@ -1090,10 +1084,10 @@ export class CushionAudioEngine {
     if (!this.ctx || !this.shardVoice) return;
     if (!this.isOffline && !this.effectiveAudio) return;
     const t = atTime ?? this.ctx.currentTime;
-    const palette = getDimensionPalette(this.dimensionId);
+    const spec = this.getAudioSpec();
     const baseIdx = tier === 1 ? 2 : tier === 2 ? 4 : 6;
-    const root = palette.scaleHz[baseIdx] * 1.5;
-    const top = palette.scaleHz[Math.min(7, baseIdx + 1)] * 2.0;
+    const root = spec.scaleHz[baseIdx] * 1.5;
+    const top = spec.scaleHz[Math.min(7, baseIdx + 1)] * 2.0;
     const voice = this.shardVoice;
 
     const sA = voice.freeAt > t ? t + 0.006 : t;
@@ -1228,11 +1222,11 @@ export class CushionAudioEngine {
       crystalEchoSend.connect(this.crashEchoIn);
     }
 
-    const palette = getDimensionPalette(this.dimensionId);
+    const spec = this.getAudioSpec();
     const bellPartials = [
-      { freq: palette.scaleHz[7] * 2, delay: 0.008, detune: -4, decay: 0.52, peak: 0.072 },
-      { freq: palette.scaleHz[7] * 3.09, delay: 0.014, detune: 5, decay: 0.46, peak: 0.056 },
-      { freq: palette.scaleHz[7] * 4.02, delay: 0.022, detune: -3, decay: 0.42, peak: 0.044 },
+      { freq: spec.scaleHz[7] * 2, delay: 0.008, detune: -4, decay: 0.52, peak: 0.072 },
+      { freq: spec.scaleHz[7] * 3.09, delay: 0.014, detune: 5, decay: 0.46, peak: 0.056 },
+      { freq: spec.scaleHz[7] * 4.02, delay: 0.022, detune: -3, decay: 0.42, peak: 0.044 },
     ];
 
     let longestOsc: OscillatorNode | null = null;
@@ -1264,9 +1258,9 @@ export class CushionAudioEngine {
     }
 
     const scatterSpec = [
-      { freq: palette.scaleHz[7] * 2, delay: 0.018, peak: 0.085 },
-      { freq: palette.scaleHz[5] * 2, delay: 0.068, peak: 0.074 },
-      { freq: palette.scaleHz[2] * 2, delay: 0.132, peak: 0.064 },
+      { freq: spec.scaleHz[7] * 2, delay: 0.018, peak: 0.085 },
+      { freq: spec.scaleHz[5] * 2, delay: 0.068, peak: 0.074 },
+      { freq: spec.scaleHz[2] * 2, delay: 0.132, peak: 0.064 },
     ];
 
     for (const item of scatterSpec) {
@@ -1318,12 +1312,12 @@ export class CushionAudioEngine {
     masterCelebrate.gain.setValueAtTime(1, t);
     masterCelebrate.connect(this.sfxBus);
     const nodes: AudioScheduledSourceNode[] = [];
-    const palette = getDimensionPalette(this.dimensionId);
+    const spec = this.getAudioSpec();
 
     const notes = [
-      { freq: palette.scaleHz[2] * 2, delay: 0, decay: 0.34, amp: 0.13 },
-      { freq: palette.scaleHz[3] * 2, delay: 0.068, decay: 0.36, amp: 0.135 },
-      { freq: palette.scaleHz[6] * 2, delay: 0.14, decay: 0.44, amp: 0.15 },
+      { freq: spec.scaleHz[2] * 2, delay: 0, decay: 0.34, amp: 0.13 },
+      { freq: spec.scaleHz[3] * 2, delay: 0.068, decay: 0.36, amp: 0.135 },
+      { freq: spec.scaleHz[6] * 2, delay: 0.14, decay: 0.44, amp: 0.15 },
     ];
 
     let lastOsc: OscillatorNode | null = null;
@@ -1363,15 +1357,15 @@ export class CushionAudioEngine {
     masterPortal.gain.setValueAtTime(1, t);
     masterPortal.connect(this.sfxBus);
     const nodes: AudioScheduledSourceNode[] = [];
-    const palette = getDimensionPalette(this.dimensionId);
+    const spec = this.getAudioSpec();
 
     const warpRatio = 1.12246;
     const chord = [
-      { freq: palette.scaleHz[0] * 0.5, type: 'sine' as OscillatorType, amp: 0.14 },
-      { freq: palette.scaleHz[0], type: 'triangle' as OscillatorType, amp: 0.1 },
-      { freq: palette.scaleHz[2], type: 'sine' as OscillatorType, amp: 0.1 },
-      { freq: palette.scaleHz[3], type: 'triangle' as OscillatorType, amp: 0.095 },
-      { freq: palette.scaleHz[7], type: 'sine' as OscillatorType, amp: 0.1 },
+      { freq: spec.scaleHz[0] * 0.5, type: 'sine' as OscillatorType, amp: 0.14 },
+      { freq: spec.scaleHz[0], type: 'triangle' as OscillatorType, amp: 0.1 },
+      { freq: spec.scaleHz[2], type: 'sine' as OscillatorType, amp: 0.1 },
+      { freq: spec.scaleHz[3], type: 'triangle' as OscillatorType, amp: 0.095 },
+      { freq: spec.scaleHz[7], type: 'sine' as OscillatorType, amp: 0.1 },
     ];
 
     let lastOsc: OscillatorNode | null = null;

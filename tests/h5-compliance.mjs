@@ -1,6 +1,6 @@
 /**
- * H5′ — Build Size, Zero External Network, 7-Viewport + Mid-Run Resize,
- * DPR <= 2, Boot Sequence, Esc Dialog, Accidental Retry Guard & Save v1->v2 Migration Harness.
+ * H5′ — Bundle Budget (< 500 KiB), Playgama Config, Zero External Network, 7-Viewport + Mid-Run Resize,
+ * DPR <= 2, Boot Sequence, Esc Dialog, Save v1/v2 -> v3 Migration & Rewarded/Interstitial Ad Compliance Harness.
  */
 
 import { createServer } from 'node:http';
@@ -69,19 +69,20 @@ if (!existsSync(join(distDir, 'index.html'))) {
   process.exit(1);
 }
 
-// 1. Static bundle budget & zero direct ytgame calls
+// 1. Static bundle budget (< 500 KiB Phase 3 ceiling) & Playgama config & zero direct ytgame calls
 const distFiles = walkFiles(distDir);
 const totalDistBytes = distFiles.reduce((s, f) => s + f.size, 0);
 const maxSingleFileBytes = distFiles.reduce((m, f) => Math.max(m, f.size), 0);
+const bundleUnder500KiB = totalDistBytes < 500 * 1024;
 const bundleUnder5MB = totalDistBytes < 5 * 1024 * 1024;
 const singleFileUnder30MiB = maxSingleFileBytes < 30 * 1024 * 1024;
+const playgamaConfigPresent = existsSync(join(distDir, 'playgama-bridge-config.json'));
 
 const codeFiles = [...walkFiles(srcDir), ...distFiles.filter((f) => f.path.endsWith('.js'))];
 const ytgameHits = [];
 for (const f of codeFiles) {
   const txt = readFileSync(f.path, 'utf-8');
   if (/\bytgame\b/.test(txt)) {
-    // Allow comment mentions in bridge.ts header? Check executable code only: strip comments
     const stripped = txt.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
     if (/\bytgame\b/.test(stripped)) {
       ytgameHits.push(f.path);
@@ -129,9 +130,9 @@ try {
     page.on('pageerror', (err) => consoleErrors.push({ viewport: vp.label, error: String(err) }));
 
     await page.goto(url, { waitUntil: 'networkidle' });
-    await page.waitForFunction(() => Boolean(window.__RIFTLINE__?.bridge?.isGameReadySent));
+    await page.waitForFunction(() => Boolean(window.__SURF_THE_GLOW__?.bridge?.isGameReadySent));
 
-    const snap = await page.evaluate(() => window.__RIFTLINE__.controller.getStateSnapshot());
+    const snap = await page.evaluate(() => window.__SURF_THE_GLOW__.controller.getStateSnapshot());
     if (!bootTraceVerified) {
       bootTraceSample = snap.bootTrace;
       const expectedPrefixes = [
@@ -164,14 +165,12 @@ try {
       L.padSlot.x + L.padSlot.w <= vp.w + 0.5 &&
       L.padSlot.y + L.padSlot.h <= vp.h + 0.5;
 
-    // Non-overlapping playfield & padSlot
     const noOverlap =
       L.playfield.x + L.playfield.w <= L.padSlot.x + 0.5 ||
       L.padSlot.x + L.padSlot.w <= L.playfield.x + 0.5 ||
       L.playfield.y + L.playfield.h <= L.padSlot.y + 0.5 ||
       L.padSlot.y + L.padSlot.h <= L.playfield.y + 0.5;
 
-    // Director Override D011: Pad ALWAYS sits directly below playfield, full-width (~94% stage width)
     const padDirectlyBelow = L.padSlot.y >= L.playfield.y + L.playfield.h - 1;
     const fullWidthDeck = L.padActive.w / L.padSlot.w >= 0.9;
     const dprCapped = L.dpr <= 2 && snap.canvasWidth <= vp.w * 2 + 1 && snap.canvasHeight <= vp.h * 2 + 1;
@@ -197,48 +196,88 @@ try {
     await context.close();
   }
 
-  // 3. Mid-run live resize + Esc modal dialog + Save v1 -> v2 migration round-trip
+  // 3. Save v1 -> v3 AND v2 -> v3 migrations, < 16 KiB check, Mid-run resize, Esc dialog, & Ad Compliance
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
   const page = await ctx.newPage();
 
-  // Seed legacy v1 save before page load to verify automatic v1 -> v2 migration
+  // Seed legacy v2 save before page load to verify automatic v2 -> v3 migration
   await page.addInitScript(() => {
-    if (!sessionStorage.getItem('seeded_v1')) {
+    if (!sessionStorage.getItem('seeded_v2')) {
       localStorage.setItem(
-        'riftline_save_v2',
-        JSON.stringify({ v: 1, pb1: 312.5, pb2: 145, unlocked: 2, stars1: 2, leftHand: true }),
+        'surf_the_glow_save_v2',
+        JSON.stringify({
+          v: 2,
+          unlockedDimension: 2,
+          pb: { '1': 600, '2': 245.5 },
+          bestStars: { '1': 3, '2': 2 },
+          settings: { leftHandPad: true },
+        }),
       );
-      sessionStorage.setItem('seeded_v1', '1');
+      sessionStorage.setItem('seeded_v2', '1');
     }
   });
 
   await page.goto(url, { waitUntil: 'networkidle' });
-  await page.waitForFunction(() => Boolean(window.__RIFTLINE__?.bridge?.isGameReadySent));
+  await page.waitForFunction(() => Boolean(window.__SURF_THE_GLOW__?.bridge?.isGameReadySent));
 
-  const migratedSave = await page.evaluate(() => window.__RIFTLINE__.bridge.getSave());
-  const migrationOk =
-    migratedSave.v === 2 &&
-    migratedSave.pb['1'] === 312.5 &&
-    migratedSave.pb['2'] === 145 &&
-    migratedSave.unlockedDimension === 2 &&
-    migratedSave.bestStars['1'] === 2 &&
-    migratedSave.settings.leftHandPad === true;
+  const saveChecks = await page.evaluate(() => {
+    const api = window.__SURF_THE_GLOW__;
+    const v2ToV3 = api.bridge.getSave();
+    const v1ToV3 = api.migrateSave({
+      v: 1,
+      pb1: 312.5,
+      pb2: 145,
+      unlocked: 2,
+      stars1: 2,
+      leftHand: true,
+    });
+    return {
+      v2ToV3,
+      v1ToV3,
+      serializedBytes: JSON.stringify(v2ToV3).length,
+    };
+  });
 
-  // Flush migrated save and reload to verify v2 persistence round-trip
+  const v1ToV3Ok =
+    saveChecks.v1ToV3.v === 3 &&
+    saveChecks.v1ToV3.levelPb[0] === 312.5 &&
+    saveChecks.v1ToV3.levelPb[4] === 145 &&
+    saveChecks.v1ToV3.highestUnlockedLevel === 5 &&
+    saveChecks.v1ToV3.levelStars[0] === 2 &&
+    saveChecks.v1ToV3.settings.leftHandPad === true;
+
+  const v2ToV3Ok =
+    saveChecks.v2ToV3.v === 3 &&
+    saveChecks.v2ToV3.levelPb[0] === 600 &&
+    saveChecks.v2ToV3.levelPb[4] === 245.5 &&
+    saveChecks.v2ToV3.levelStars[0] === 3 &&
+    saveChecks.v2ToV3.levelStars[4] === 2 &&
+    saveChecks.v2ToV3.highestUnlockedLevel === 5 &&
+    saveChecks.v2ToV3.settings.leftHandPad === true;
+
+  const saveUnder16KiB = saveChecks.serializedBytes < 16384;
+
+  // Flush v3 save + test Skin unlock persistence across reload
   await page.evaluate(async () => {
-    window.__RIFTLINE__.bridge.updateSave((d) => {
-      d.pb['1'] = 420.5;
+    window.__SURF_THE_GLOW__.bridge.updateSave((d) => {
+      d.totalShards = 95;
+      d.unlockedSkins.push('cosmic_donut');
+      d.equippedSkin = 'cosmic_donut';
     }, true);
-    await window.__RIFTLINE__.bridge.flushSave();
+    await window.__SURF_THE_GLOW__.bridge.flushSave();
   });
   await page.reload({ waitUntil: 'networkidle' });
-  await page.waitForFunction(() => Boolean(window.__RIFTLINE__?.bridge?.isGameReadySent));
-  const roundTripSave = await page.evaluate(() => window.__RIFTLINE__.bridge.getSave());
-  const roundTripOk = roundTripSave.v === 2 && roundTripSave.pb['1'] === 420.5;
+  await page.waitForFunction(() => Boolean(window.__SURF_THE_GLOW__?.bridge?.isGameReadySent));
+  const roundTripSave = await page.evaluate(() => window.__SURF_THE_GLOW__.bridge.getSave());
+  const roundTripOk =
+    roundTripSave.v === 3 &&
+    roundTripSave.totalShards === 95 &&
+    roundTripSave.equippedSkin === 'cosmic_donut' &&
+    roundTripSave.unlockedSkins.includes('cosmic_donut');
 
   // Start a run by drawing in the pad, then resize across 4 viewports mid-run
   const padCenter = await page.evaluate(() => {
-    const r = window.__RIFTLINE__.controller.getStateSnapshot().layout.padActive;
+    const r = window.__SURF_THE_GLOW__.controller.getStateSnapshot().layout.padActive;
     return { x: r.x + r.w * 0.4, y: r.y + r.h * 0.6 };
   });
   await page.mouse.move(padCenter.x, padCenter.y);
@@ -247,14 +286,14 @@ try {
   await page.mouse.up();
   await page.waitForTimeout(350);
 
-  const beforeResize = await page.evaluate(() => window.__RIFTLINE__.controller.getStateSnapshot());
+  const beforeResize = await page.evaluate(() => window.__SURF_THE_GLOW__.controller.getStateSnapshot());
   await page.setViewportSize({ width: 844, height: 390 });
   await page.waitForTimeout(150);
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.waitForTimeout(150);
   await page.setViewportSize({ width: 720, height: 720 });
   await page.waitForTimeout(150);
-  const afterResize = await page.evaluate(() => window.__RIFTLINE__.controller.getStateSnapshot());
+  const afterResize = await page.evaluate(() => window.__SURF_THE_GLOW__.controller.getStateSnapshot());
 
   const midRunResizeOk =
     beforeResize.phase === 'playing' &&
@@ -272,19 +311,91 @@ try {
 
   await ctx.close();
 
+  // 4. Verify Rewarded Ad strict 'rewarded' gating + Interstitial never during active/first-3 retries
+  const adCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+  const adPage = await adCtx.newPage();
+  await adPage.addInitScript(() => {
+    window.__AD_CALLS__ = { rewarded: 0, interstitial: 0 };
+    const listeners = {};
+    window.bridge = {
+      initialize: async () => {},
+      platform: { id: 'playgama', isAudioEnabled: true, sendMessage: () => {}, on: () => {} },
+      game: { on: () => {} },
+      storage: { get: async () => null, set: async () => {} },
+      advertisement: {
+        isRewardedSupported: true,
+        isInterstitialSupported: true,
+        showRewarded: () => {
+          window.__AD_CALLS__.rewarded++;
+        },
+        showInterstitial: () => {
+          window.__AD_CALLS__.interstitial++;
+          for (const cb of listeners['interstitial_state_changed'] || []) cb('closed');
+        },
+        on: (evt, cb) => {
+          listeners[evt] = listeners[evt] || [];
+          listeners[evt].push(cb);
+        },
+      },
+    };
+    window.__EMIT_AD__ = (evt, state) => {
+      for (const cb of listeners[evt] || []) cb(state);
+    };
+  });
+  await adPage.goto(url, { waitUntil: 'networkidle' });
+  await adPage.waitForFunction(() => Boolean(window.__SURF_THE_GLOW__?.bridge?.isGameReadySent));
+
+  const adCompliance = await adPage.evaluate(() => {
+    const api = window.__SURF_THE_GLOW__;
+    let rewardsGranted = 0;
+    // Trigger rewarded, then emit 'closed' WITHOUT 'rewarded' -> must grant 0!
+    api.bridge.requestRewarded('portal_multiplier', () => {
+      rewardsGranted++;
+    });
+    window.__EMIT_AD__('rewarded_state_changed', 'opened');
+    window.__EMIT_AD__('rewarded_state_changed', 'closed');
+    const afterSkippedAd = rewardsGranted;
+
+    // Trigger rewarded, then emit 'rewarded' twice -> must grant ONCE!
+    api.bridge.requestRewarded('portal_multiplier', () => {
+      rewardsGranted++;
+    });
+    window.__EMIT_AD__('rewarded_state_changed', 'opened');
+    window.__EMIT_AD__('rewarded_state_changed', 'rewarded');
+    window.__EMIT_AD__('rewarded_state_changed', 'rewarded');
+    window.__EMIT_AD__('rewarded_state_changed', 'closed');
+    const afterCompletedAd = rewardsGranted;
+
+    return {
+      afterSkippedAd,
+      afterCompletedAd,
+      interstitialCallsOnBoot: window.__AD_CALLS__.interstitial,
+    };
+  });
+  const adComplianceOk =
+    adCompliance.afterSkippedAd === 0 &&
+    adCompliance.afterCompletedAd === 1 &&
+    adCompliance.interstitialCallsOnBoot === 0;
+  await adCtx.close();
+
   const allViewportsOk = viewportResults.every((v) => v.passed);
   const passed =
+    bundleUnder500KiB &&
     bundleUnder5MB &&
     singleFileUnder30MiB &&
+    playgamaConfigPresent &&
     ytgameHits.length === 0 &&
     externalRequests.length === 0 &&
     consoleErrors.length === 0 &&
     bootTraceVerified &&
     allViewportsOk &&
-    migrationOk &&
+    v1ToV3Ok &&
+    v2ToV3Ok &&
+    saveUnder16KiB &&
     roundTripOk &&
     midRunResizeOk &&
-    escDialogOk;
+    escDialogOk &&
+    adComplianceOk;
 
   const report = {
     gate: "H5'",
@@ -292,8 +403,10 @@ try {
       totalBytes: totalDistBytes,
       totalKiB: Number((totalDistBytes / 1024).toFixed(2)),
       maxSingleFileBytes,
+      under500KiB: bundleUnder500KiB,
       under5MB: bundleUnder5MB,
       singleFileUnder30MiB,
+      playgamaConfigPresent,
       fileCount: distFiles.length,
     },
     zeroDirectYtgame: ytgameHits.length === 0,
@@ -312,11 +425,18 @@ try {
       passed: midRunResizeOk,
     },
     saveMigration: {
-      v1ToV2Ok: migrationOk,
+      v1ToV3Ok,
+      v2ToV3Ok,
+      serializedBytes: saveChecks.serializedBytes,
+      under16KiB: saveUnder16KiB,
       roundTripOk,
       finalSave: roundTripSave,
     },
     escDialogOk,
+    adCompliance: {
+      ...adCompliance,
+      passed: adComplianceOk,
+    },
     passed,
   };
 
@@ -328,7 +448,7 @@ try {
     console.error("H5' FAILED");
     process.exit(1);
   }
-  console.log("H5' PASSED (all 7 viewports, mid-run resize, 0 external requests, save migration)");
+  console.log("H5' PASSED (<500 KiB, 7 viewports, mid-run resize, 0 external requests, v1/v2->v3, ads)");
 } finally {
   await browser.close();
   srv.close();

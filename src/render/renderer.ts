@@ -1,4 +1,10 @@
-import { getDimensionPalette, TUNING, type DimensionPalette } from '../tuning.ts';
+import {
+  getDimensionPalette,
+  TUNING,
+  type DimensionId,
+  type RealmPalette,
+  type SkinId,
+} from '../tuning.ts';
 import type { LayoutMetrics, Rect } from '../layout/viewport.ts';
 import { worldToScreen } from '../layout/viewport.ts';
 import type {
@@ -17,7 +23,12 @@ export interface PadInkSample {
 }
 
 export interface RenderState {
-  dimensionId: 1 | 2;
+  levelNumber: number;
+  dimensionId: DimensionId;
+  isBonusRift: boolean;
+  levelLengthM: number;
+  equippedSkin: SkinId;
+  realm?: RealmPalette;
   phase: 'ready' | 'playing' | 'warping' | 'dying' | 'dead' | 'complete';
   simTimeS: number;
   alpha: number; // Render interpolation alpha in [0, 1]
@@ -87,12 +98,9 @@ interface SpinePoint {
 interface BootSprites {
   bokehOrb: HTMLCanvasElement;
   goldBokehOrb: HTMLCanvasElement;
-  d1CloudDeck: HTMLCanvasElement;
-  d2CloudDeck: HTMLCanvasElement;
-  d1Peaks: HTMLCanvasElement;
-  d2Peaks: HTMLCanvasElement;
-  d1Wisps: HTMLCanvasElement[];
-  d2Wisps: HTMLCanvasElement[];
+  cloudDeck: HTMLCanvasElement;
+  peaks: HTMLCanvasElement;
+  wisps: HTMLCanvasElement[];
 }
 
 function hexToRgbTuple(hex: string): string {
@@ -141,7 +149,8 @@ function drawSoftGaussianPuff(
 export class RiftlineRenderer {
   private readonly stars: SkyStar[] = [];
   private readonly wisps: CloudWispInstance[] = [];
-  private readonly sprites: BootSprites | null;
+  private sprites: BootSprites | null = null;
+  private cachedSpriteRealmKey = '';
 
   // Reusable zero-GC scratch buffers for Chaikin relaxation, Catmull-Rom spine, and ribbon geometry
   private readonly strokeOrder: number[] = [];
@@ -201,7 +210,7 @@ export class RiftlineRenderer {
       });
     }
 
-    this.sprites = this.buildBootSprites();
+    this.sprites = this.ensureRealmSprites(getDimensionPalette(1));
   }
 
   private getRgbTuple(hex: string): string {
@@ -213,39 +222,27 @@ export class RiftlineRenderer {
     return cached;
   }
 
-  private buildBootSprites(): BootSprites | null {
-    const bokehOrb = createOffscreenCanvas(64, 64);
-    const goldBokehOrb = createOffscreenCanvas(64, 64);
-    const d1CloudDeck = createOffscreenCanvas(640, 240);
-    const d2CloudDeck = createOffscreenCanvas(640, 200);
-    const d1Peaks = createOffscreenCanvas(640, 320);
-    const d2Peaks = createOffscreenCanvas(640, 340);
-    const d1Wisp0 = createOffscreenCanvas(320, 120);
-    const d1Wisp1 = createOffscreenCanvas(320, 120);
-    const d1Wisp2 = createOffscreenCanvas(320, 120);
-    const d2Wisp0 = createOffscreenCanvas(320, 120);
-    const d2Wisp1 = createOffscreenCanvas(320, 120);
-    const d2Wisp2 = createOffscreenCanvas(320, 120);
+  private ensureRealmSprites(palette: RealmPalette): BootSprites | null {
+    const key = `${palette.levelId}_${palette.bgTop}_${palette.wispRgb}`;
+    if (this.sprites && this.cachedSpriteRealmKey === key) {
+      return this.sprites;
+    }
 
-    if (
-      !bokehOrb ||
-      !goldBokehOrb ||
-      !d1CloudDeck ||
-      !d2CloudDeck ||
-      !d1Peaks ||
-      !d2Peaks ||
-      !d1Wisp0 ||
-      !d1Wisp1 ||
-      !d1Wisp2 ||
-      !d2Wisp0 ||
-      !d2Wisp1 ||
-      !d2Wisp2
-    ) {
+    const bokehOrb = this.sprites?.bokehOrb ?? createOffscreenCanvas(64, 64);
+    const goldBokehOrb = this.sprites?.goldBokehOrb ?? createOffscreenCanvas(64, 64);
+    const cloudDeck = this.sprites?.cloudDeck ?? createOffscreenCanvas(640, 240);
+    const peaks = this.sprites?.peaks ?? createOffscreenCanvas(640, 340);
+    const wisps = this.sprites?.wisps ?? [
+      createOffscreenCanvas(320, 120)!,
+      createOffscreenCanvas(320, 120)!,
+      createOffscreenCanvas(320, 120)!,
+    ];
+
+    if (!bokehOrb || !goldBokehOrb || !cloudDeck || !peaks || wisps.some((w) => !w)) {
       return null;
     }
 
-    // 1. Pre-rendered bokeh sparkle orb sprites (white-cyan & warm gold)
-    {
+    if (!this.sprites) {
       const bctx = bokehOrb.getContext('2d')!;
       const g = bctx.createRadialGradient(32, 32, 1, 32, 32, 30);
       g.addColorStop(0, 'rgba(255, 255, 255, 1)');
@@ -266,159 +263,78 @@ export class RiftlineRenderer {
       gctx.fillRect(0, 0, 64, 64);
     }
 
-    let s = 918273;
+    let s = 918273 + palette.levelId * 7919;
     const rnd = (): number => {
       s = (s * 1664525 + 1013904223) >>> 0;
       return s / 0xffffffff;
     };
 
-    // 2. Dimension 1 velvety midnight-sapphire bioluminescent nebula deck (NO washed-out white clouds!)
-    {
-      const cctx = d1CloudDeck.getContext('2d')!;
-      for (let i = 0; i < 46; i++) {
-        const cx = rnd() * 640;
-        const crest =
-          Math.sin((cx / 640) * Math.PI * 2) * 18 + Math.cos((cx / 640) * Math.PI * 4) * 12;
-        const cy = 96 + crest + rnd() * 105;
-        const r = 38 + rnd() * 58;
-        const alpha = 0.14 + rnd() * 0.18;
-        drawSoftGaussianPuff(cctx, cx, cy, r, '24, 86, 138', '10, 36, 72', alpha);
-        if (cx - r < 0) {
-          drawSoftGaussianPuff(cctx, cx + 640, cy, r, '24, 86, 138', '10, 36, 72', alpha);
-        }
-        if (cx + r > 640) {
-          drawSoftGaussianPuff(cctx, cx - 640, cy, r, '24, 86, 138', '10, 36, 72', alpha);
-        }
-      }
-      for (let i = 0; i < 28; i++) {
-        const cx = rnd() * 640;
-        const cy = 138 + rnd() * 78;
-        const r = 26 + rnd() * 40;
-        const alpha = 0.1 + rnd() * 0.14;
-        drawSoftGaussianPuff(cctx, cx, cy, r, '54, 158, 206', '18, 66, 110', alpha);
-        if (cx - r < 0) {
-          drawSoftGaussianPuff(cctx, cx + 640, cy, r, '54, 158, 206', '18, 66, 110', alpha);
-        }
-        if (cx + r > 640) {
-          drawSoftGaussianPuff(cctx, cx - 640, cy, r, '54, 158, 206', '18, 66, 110', alpha);
-        }
-      }
-      const mistFloor = cctx.createLinearGradient(0, 148, 0, 240);
-      mistFloor.addColorStop(0, 'rgba(12, 37, 61, 0)');
-      mistFloor.addColorStop(1, 'rgba(12, 42, 74, 0.56)');
-      cctx.fillStyle = mistFloor;
-      cctx.fillRect(0, 148, 640, 92);
+    const cctx = cloudDeck.getContext('2d')!;
+    cctx.clearRect(0, 0, 640, 240);
+    const botRgb = this.getRgbTuple(palette.bgBottom);
+    const topRgb = this.getRgbTuple(palette.bgTop);
+    for (let i = 0; i < 46; i++) {
+      const cx = rnd() * 640;
+      const crest =
+        Math.sin((cx / 640) * Math.PI * 2) * 18 + Math.cos((cx / 640) * Math.PI * 4) * 12;
+      const cy = 96 + crest + rnd() * 105;
+      const r = 38 + rnd() * 58;
+      const alpha = 0.14 + rnd() * 0.18;
+      drawSoftGaussianPuff(cctx, cx, cy, r, palette.deckRgb, topRgb, alpha);
+      if (cx - r < 0) drawSoftGaussianPuff(cctx, cx + 640, cy, r, palette.deckRgb, topRgb, alpha);
+      if (cx + r > 640) drawSoftGaussianPuff(cctx, cx - 640, cy, r, palette.deckRgb, topRgb, alpha);
     }
-
-    // 3. Dimension 2 velvety cosmic amethyst-plum nebula deck (seamless 640px wrap)
-    {
-      const cctx = d2CloudDeck.getContext('2d')!;
-      for (let i = 0; i < 44; i++) {
-        const cx = rnd() * 640;
-        const cy = 96 + rnd() * 88;
-        const r = 34 + rnd() * 52;
-        const alpha = 0.14 + rnd() * 0.18;
-        drawSoftGaussianPuff(cctx, cx, cy, r, '92, 44, 154', '34, 16, 68', alpha);
-        if (cx - r < 0) {
-          drawSoftGaussianPuff(cctx, cx + 640, cy, r, '92, 44, 154', '34, 16, 68', alpha);
-        }
-        if (cx + r > 640) {
-          drawSoftGaussianPuff(cctx, cx - 640, cy, r, '92, 44, 154', '34, 16, 68', alpha);
-        }
-      }
-      const mistFloor = cctx.createLinearGradient(0, 128, 0, 200);
-      mistFloor.addColorStop(0, 'rgba(35, 17, 68, 0)');
-      mistFloor.addColorStop(1, 'rgba(42, 18, 82, 0.52)');
-      cctx.fillStyle = mistFloor;
-      cctx.fillRect(0, 128, 640, 72);
+    for (let i = 0; i < 24; i++) {
+      const cx = rnd() * 640;
+      const cy = 138 + rnd() * 78;
+      const r = 24 + rnd() * 38;
+      const alpha = 0.09 + rnd() * 0.12;
+      drawSoftGaussianPuff(cctx, cx, cy, r, palette.wispRgb, palette.deckRgb, alpha);
+      if (cx - r < 0) drawSoftGaussianPuff(cctx, cx + 640, cy, r, palette.wispRgb, palette.deckRgb, alpha);
+      if (cx + r > 640) drawSoftGaussianPuff(cctx, cx - 640, cy, r, palette.wispRgb, palette.deckRgb, alpha);
     }
+    const mistFloor = cctx.createLinearGradient(0, 148, 0, 240);
+    mistFloor.addColorStop(0, `rgba(${botRgb}, 0)`);
+    mistFloor.addColorStop(1, `rgba(${botRgb}, 0.56)`);
+    cctx.fillStyle = mistFloor;
+    cctx.fillRect(0, 148, 640, 92);
 
-    // 4. Deep velvety bioluminescent nebula wisp sprites (3 silhouettes x 2 Dimensions)
     const wispSpecs: Array<Array<[number, number, number]>> = [
-      [
-        [82, 64, 34],
-        [132, 52, 42],
-        [184, 58, 36],
-        [232, 68, 28],
-        [156, 66, 38],
-      ],
-      [
-        [76, 66, 30],
-        [124, 54, 38],
-        [174, 48, 42],
-        [222, 60, 32],
-        [148, 68, 34],
-      ],
-      [
-        [72, 64, 28],
-        [116, 58, 34],
-        [164, 50, 38],
-        [212, 56, 34],
-        [248, 66, 24],
-      ],
+      [[82, 64, 34], [132, 52, 42], [184, 58, 36], [232, 68, 28], [156, 66, 38]],
+      [[76, 66, 30], [124, 54, 38], [174, 48, 42], [222, 60, 32], [148, 68, 34]],
+      [[72, 64, 28], [116, 58, 34], [164, 50, 38], [212, 56, 34], [248, 66, 24]],
     ];
-    const d1Wisps = [d1Wisp0, d1Wisp1, d1Wisp2];
-    d1Wisps.forEach((canvas, idx) => {
+    wisps.forEach((canvas, idx) => {
       const wctx = canvas.getContext('2d')!;
+      wctx.clearRect(0, 0, 320, 120);
       const puffs = wispSpecs[idx];
       for (const [px, py, pr] of puffs) {
-        drawSoftGaussianPuff(wctx, px, py + 6, pr * 1.15, '16, 58, 102', '6, 24, 54', 0.34);
+        drawSoftGaussianPuff(wctx, px, py + 6, pr * 1.15, palette.deckRgb, topRgb, 0.34);
       }
       for (const [px, py, pr] of puffs) {
-        drawSoftGaussianPuff(wctx, px, py - 2, pr, '52, 174, 224', '20, 88, 138', 0.28);
+        drawSoftGaussianPuff(wctx, px, py - 2, pr, palette.wispRgb, palette.deckRgb, 0.26);
       }
     });
 
-    const d2Wisps = [d2Wisp0, d2Wisp1, d2Wisp2];
-    d2Wisps.forEach((canvas, idx) => {
-      const wctx = canvas.getContext('2d')!;
-      const puffs = wispSpecs[idx];
-      for (const [px, py, pr] of puffs) {
-        drawSoftGaussianPuff(wctx, px, py + 6, pr * 1.15, '54, 22, 98', '20, 8, 44', 0.34);
-      }
-      for (const [px, py, pr] of puffs) {
-        drawSoftGaussianPuff(wctx, px, py - 2, pr, '166, 98, 230', '84, 38, 146', 0.26);
-      }
-    });
-
-    // 5. Soft-focus deep-silhouette astral peaks (D1 midnight sapphire & D2 cosmic plum)
+    const pctx = peaks.getContext('2d')!;
+    pctx.clearRect(0, 0, 640, 340);
     this.bakeSoftPeaks(
-      d1Peaks.getContext('2d')!,
-      640,
-      320,
-      [
-        [0, 320, 145, 72, 310, 320],
-        [210, 320, 365, 48, 535, 320],
-        [430, 320, 565, 92, 640, 260],
-      ],
-      '#061528',
-      '#0B223B',
-      'rgba(82, 216, 255, 0.10)',
-    );
-    this.bakeSoftPeaks(
-      d2Peaks.getContext('2d')!,
+      pctx,
       640,
       340,
       [
-        [0, 340, 130, 56, 290, 340],
-        [185, 340, 355, 34, 520, 340],
-        [420, 340, 575, 78, 640, 245],
+        [0, 340, 140, 62 + (palette.levelId % 3) * 8, 305, 340],
+        [200, 340, 360, 40 + (palette.levelId % 4) * 6, 530, 340],
+        [425, 340, 570, 82 + (palette.levelId % 2) * 10, 640, 250],
       ],
-      '#100722',
-      '#1D0E3A',
-      'rgba(230, 168, 255, 0.09)',
+      palette.peakTop,
+      palette.peakBot,
+      palette.ribbonGlow,
     );
 
-    return {
-      bokehOrb,
-      goldBokehOrb,
-      d1CloudDeck,
-      d2CloudDeck,
-      d1Peaks,
-      d2Peaks,
-      d1Wisps,
-      d2Wisps,
-    };
+    this.cachedSpriteRealmKey = key;
+    this.sprites = { bokehOrb, goldBokehOrb, cloudDeck, peaks, wisps };
+    return this.sprites;
   }
 
   private bakeSoftPeaks(
@@ -468,7 +384,8 @@ export class RiftlineRenderer {
     layout: LayoutMetrics,
     state: RenderState,
   ): void {
-    const palette = getDimensionPalette(state.dimensionId);
+    const palette = state.realm ?? getDimensionPalette(state.levelNumber, state.isBonusRift);
+    this.ensureRealmSprites(palette);
     const { viewportW, viewportH, playfield, worldScale } = layout;
     const stageRect = this.getStageRect(layout);
 
@@ -489,7 +406,7 @@ export class RiftlineRenderer {
 
     this.drawMilestoneLines(ctx, layout, state);
 
-    if (state.dimensionId === 1 && state.currentDistanceM < TUNING.ONBOARDING_SAFE_M) {
+    if (state.levelNumber === 1 && !state.isBonusRift && state.currentDistanceM < TUNING.ONBOARDING_SAFE_M) {
       this.drawOnboardingWorldHint(ctx, layout, state);
     }
 
@@ -577,7 +494,7 @@ export class RiftlineRenderer {
     viewportH: number,
     stageRect: Rect,
     state: RenderState,
-    palette: DimensionPalette,
+    palette: RealmPalette,
   ): void {
     const outerGrad = ctx.createLinearGradient(0, 0, 0, viewportH);
     outerGrad.addColorStop(0, palette.ambientOuter);
@@ -598,9 +515,8 @@ export class RiftlineRenderer {
 
       // Subtle deep-silhouette astral peaks & dark nebula mist in desktop pillarboxes
       if (this.sprites) {
-        const peakSprite = state.dimensionId === 1 ? this.sprites.d1Peaks : this.sprites.d2Peaks;
-        const deckSprite =
-          state.dimensionId === 1 ? this.sprites.d1CloudDeck : this.sprites.d2CloudDeck;
+        const peakSprite = this.sprites.peaks;
+        const deckSprite = this.sprites.cloudDeck;
         ctx.save();
         ctx.globalAlpha = 0.24;
         const tileW = peakSprite.width;
@@ -636,28 +552,21 @@ export class RiftlineRenderer {
     ctx: CanvasRenderingContext2D,
     layout: LayoutMetrics,
     state: RenderState,
-    palette: DimensionPalette,
+    palette: RealmPalette,
   ): void {
     const { playfield, worldScale } = layout;
 
-    // 1. Deep velvety midnight cosmic gradient (Image 1 mood, high contrast!)
+    // 1. Deep velvety midnight cosmic gradient (per-level 20-Realm palette, CR >= 12:1 white ribbon!)
     const skyGrad = ctx.createLinearGradient(
       playfield.x,
       playfield.y,
       playfield.x,
       playfield.y + playfield.h,
     );
-    if (state.dimensionId === 1) {
-      skyGrad.addColorStop(0, palette.bgTop); // #040C1A
-      skyGrad.addColorStop(0.42, '#07172C');
-      skyGrad.addColorStop(0.76, '#0A1E36');
-      skyGrad.addColorStop(1, palette.bgBottom); // #0C253D
-    } else {
-      skyGrad.addColorStop(0, palette.bgTop); // #0C061C
-      skyGrad.addColorStop(0.42, '#13092A');
-      skyGrad.addColorStop(0.76, '#1B0D38');
-      skyGrad.addColorStop(1, palette.bgBottom); // #231144
-    }
+    skyGrad.addColorStop(0, palette.bgTop);
+    skyGrad.addColorStop(0.42, palette.bgMid1);
+    skyGrad.addColorStop(0.76, palette.bgMid2);
+    skyGrad.addColorStop(1, palette.bgBottom);
     ctx.fillStyle = skyGrad;
     ctx.fillRect(playfield.x, playfield.y, playfield.w, playfield.h);
 
@@ -676,7 +585,7 @@ export class RiftlineRenderer {
     auroraGrad.addColorStop(0, 'rgba(0, 0, 0, 0)');
     auroraGrad.addColorStop(0.35, palette.ribbonGlow);
     auroraGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    ctx.globalAlpha = state.dimensionId === 1 ? 0.08 : 0.08;
+    ctx.globalAlpha = 0.085;
     ctx.fillStyle = auroraGrad;
     ctx.beginPath();
     ctx.moveTo(playfield.x, baseAuroraY);
@@ -697,7 +606,7 @@ export class RiftlineRenderer {
 
     // 4. Deep silhouette astral peaks & subtle swirling nebula wisps (alpha <= 0.24)
     if (this.sprites) {
-      const peakSprite = state.dimensionId === 1 ? this.sprites.d1Peaks : this.sprites.d2Peaks;
+      const peakSprite = this.sprites.peaks;
       const peakScale = Math.max(0.55, playfield.w / 420);
       const peakW = peakSprite.width * peakScale;
       const peakH = peakSprite.height * peakScale;
@@ -705,13 +614,13 @@ export class RiftlineRenderer {
       const peakShift = ((state.cameraX * 0.065 * worldScale) % peakW + peakW) % peakW;
 
       ctx.save();
-      ctx.globalAlpha = state.dimensionId === 1 ? 0.56 : 0.62;
+      ctx.globalAlpha = 0.58;
       for (let sx = playfield.x - peakShift; sx < playfield.x + playfield.w; sx += peakW) {
         ctx.drawImage(peakSprite, sx, peakY, peakW, peakH);
       }
 
-      // Subtle deep sapphire/amethyst nebula wisps (alpha <= 0.22, zero bright washout!)
-      const wisps = state.dimensionId === 1 ? this.sprites.d1Wisps : this.sprites.d2Wisps;
+      // Subtle bioluminescent nebula wisps (alpha <= 0.22, zero bright washout!)
+      const wisps = this.sprites.wisps;
       const wrapSpan = playfield.w + 340 * worldScale;
       for (const w of this.wisps) {
         const sprite = wisps[w.spriteIdx];
@@ -727,7 +636,7 @@ export class RiftlineRenderer {
       }
 
       // Subtle deep bioluminescent lower cosmic mist bank (alpha <= 0.24)
-      const deck = state.dimensionId === 1 ? this.sprites.d1CloudDeck : this.sprites.d2CloudDeck;
+      const deck = this.sprites.cloudDeck;
       const deckScale = Math.max(0.55, playfield.w / 400);
       const deckW = deck.width * deckScale;
       const deckH = deck.height * deckScale;
@@ -740,7 +649,7 @@ export class RiftlineRenderer {
       ctx.restore();
     }
 
-    // Gentle deep midnight vignette at horizon edge so progress bar stays ultra-crisp
+    // Gentle deep vignette at horizon edge so progress bar stays ultra-crisp
     const mistH = playfield.h * 0.12;
     const mistGrad = ctx.createLinearGradient(
       0,
@@ -748,11 +657,9 @@ export class RiftlineRenderer {
       0,
       playfield.y + playfield.h,
     );
-    mistGrad.addColorStop(0, 'rgba(4, 10, 22, 0)');
-    mistGrad.addColorStop(
-      1,
-      state.dimensionId === 1 ? 'rgba(6, 18, 34, 0.36)' : 'rgba(14, 6, 30, 0.38)',
-    );
+    const botRgb = this.getRgbTuple(palette.bgTop);
+    mistGrad.addColorStop(0, `rgba(${botRgb}, 0)`);
+    mistGrad.addColorStop(1, `rgba(${botRgb}, 0.42)`);
     ctx.fillStyle = mistGrad;
     ctx.fillRect(playfield.x, playfield.y + playfield.h - mistH, playfield.w, mistH);
   }
@@ -802,7 +709,7 @@ export class RiftlineRenderer {
       Math.floor(state.cameraX / TUNING.UNITS_PER_METER / 100) * 100,
     );
     const endM = Math.min(
-      TUNING.LEVEL_LENGTH_M - 100,
+      state.levelLengthM - 100,
       Math.ceil((state.cameraX + TUNING.WORLD_WIDTH) / TUNING.UNITS_PER_METER / 100) * 100,
     );
     ctx.save();
@@ -968,7 +875,7 @@ export class RiftlineRenderer {
     ctx: CanvasRenderingContext2D,
     layout: LayoutMetrics,
     state: RenderState,
-    palette: DimensionPalette,
+    palette: RealmPalette,
   ): void {
     if (state.simTimeS < this.lastStardustSimTime) {
       this.lastSparkledSegId = 0;
@@ -1357,7 +1264,7 @@ export class RiftlineRenderer {
     m: number,
     strokeId: number,
     simTimeS: number,
-    palette: DimensionPalette,
+    palette: RealmPalette,
     hasSharpTail: boolean,
     hasSharpHead: boolean,
   ): void {
@@ -1655,7 +1562,7 @@ export class RiftlineRenderer {
     ctx: CanvasRenderingContext2D,
     layout: LayoutMetrics,
     state: RenderState,
-    palette: DimensionPalette,
+    palette: RealmPalette,
   ): void {
     const rimPx = Math.max(2, TUNING.HAZARD_RIM_WIDTH_U * layout.worldScale);
     const pulse = 0.85 + 0.15 * Math.sin(state.simTimeS * 4.2);
@@ -1667,17 +1574,14 @@ export class RiftlineRenderer {
       const pos = worldToScreen(h.x, h.y, state.cameraX, layout);
       const w = h.width * layout.worldScale;
       const ht = h.height * layout.worldScale;
-      const kind = h.kind as
-        | 'monolith'
-        | 'l_shard'
-        | 'orb'
-        | 'crystal_cross'
-        | 'twin_petal';
+      const kind = h.kind;
       const blink = Math.sin(state.simTimeS * 2.1 + h.oscPhase * 1.7) > 0.94;
 
       ctx.save();
       ctx.translate(pos.x, pos.y);
-      ctx.rotate(h.angle);
+      if (kind !== 'pendulum') {
+        ctx.rotate(h.angle);
+      }
 
       // Soft ambient dimensional aura blending the obstacle organically into the starry sky
       ctx.shadowColor = palette.ribbonGlow;
@@ -1689,16 +1593,14 @@ export class RiftlineRenderer {
 
       switch (kind) {
         case 'monolith': {
-          // D1 Astral Sea-Lantern Pillar: translucent twilight sapphire-glass sculpture with
-          // luminous aqua crystal flutes, moon-gold heart, filigree star, & sleepy lantern eyes
           const hw = w * 0.5;
           const hh = ht * 0.5;
           const cornerR = Math.min(w, ht) * 0.3;
 
           const bodyGrad = ctx.createLinearGradient(-hw, -hh, hw, hh);
-          bodyGrad.addColorStop(0, '#13375E');
-          bodyGrad.addColorStop(0.5, '#0B203D');
-          bodyGrad.addColorStop(1, '#102F52');
+          bodyGrad.addColorStop(0, palette.bgBottom);
+          bodyGrad.addColorStop(0.5, palette.hazardFill);
+          bodyGrad.addColorStop(1, palette.bgMid2);
           ctx.fillStyle = bodyGrad;
 
           ctx.beginPath();
@@ -1708,30 +1610,28 @@ export class RiftlineRenderer {
 
           ctx.shadowBlur = 0;
 
-          // Frosted moonlight glass highlight along upper-left bevel (blends into cosmic ocean)
+          const accRgb = this.getRgbTuple(palette.hazardAccent);
           const bevelGrad = ctx.createLinearGradient(-hw, -hh, hw * 0.6, -hh + Math.min(ht, w) * 0.9);
-          bevelGrad.addColorStop(0, 'rgba(148, 232, 255, 0.28)');
-          bevelGrad.addColorStop(0.6, 'rgba(116, 224, 255, 0.06)');
-          bevelGrad.addColorStop(1, 'rgba(116, 224, 255, 0)');
+          bevelGrad.addColorStop(0, `rgba(${accRgb}, 0.28)`);
+          bevelGrad.addColorStop(0.6, `rgba(${accRgb}, 0.06)`);
+          bevelGrad.addColorStop(1, `rgba(${accRgb}, 0)`);
           ctx.fillStyle = bevelGrad;
           ctx.beginPath();
           ctx.roundRect(-hw + rimPx * 0.8, -hh + rimPx * 0.8, w - rimPx * 1.6, ht - rimPx * 1.6, cornerR * 0.78);
           ctx.fill();
 
-          // Warm bioluminescent pearl-gold lantern core
           const heartR = Math.min(w, ht) * 0.48;
           const heartY = ht >= w ? -hh * 0.12 : 0;
           const lanternGrad = ctx.createRadialGradient(0, heartY, 1, 0, heartY, heartR * 1.55);
           lanternGrad.addColorStop(0, 'rgba(255, 232, 178, 0.46)');
-          lanternGrad.addColorStop(0.45, 'rgba(116, 224, 255, 0.16)');
-          lanternGrad.addColorStop(1, 'rgba(116, 224, 255, 0)');
+          lanternGrad.addColorStop(0.45, `rgba(${accRgb}, 0.16)`);
+          lanternGrad.addColorStop(1, `rgba(${accRgb}, 0)`);
           ctx.fillStyle = lanternGrad;
           ctx.beginPath();
           ctx.roundRect(-hw + rimPx, -hh + rimPx, w - rimPx * 2, ht - rimPx * 2, cornerR * 0.72);
           ctx.fill();
 
-          // Delicate carved celestial arch / aqua flute lines inside glass body
-          ctx.strokeStyle = 'rgba(148, 232, 255, 0.34)';
+          ctx.strokeStyle = `rgba(${accRgb}, 0.34)`;
           ctx.lineWidth = Math.max(1, rimPx * 0.42);
           ctx.beginPath();
           ctx.roundRect(
@@ -1743,7 +1643,6 @@ export class RiftlineRenderer {
           );
           ctx.stroke();
 
-          // Small glowing celestial diamond ornament near lantern base (or side on wide bars)
           const starR = Math.max(2.5, Math.min(w, ht) * 0.11);
           const starY = ht >= w ? hh * 0.46 : 0;
           const starX = ht >= w ? 0 : hw * 0.54;
@@ -1756,7 +1655,6 @@ export class RiftlineRenderer {
           ctx.closePath();
           ctx.fill();
 
-          // Cute glowing celestial lantern eyes
           const minDim = Math.min(w, ht);
           const eyeSep = Math.max(4, minDim * 0.19);
           const eyeR = Math.max(2, minDim * 0.082);
@@ -1770,10 +1668,9 @@ export class RiftlineRenderer {
             0,
             blink || (ht > w * 2.2 && Math.sin(state.simTimeS * 1.4 + h.oscPhase) > 0.25),
             '#FFF7DB',
-            '#FFB085',
+            palette.hazardRim,
           );
 
-          // Delicate non-lethal drifting aqua halo-ring & shimmering sea-silk tassel
           const haloBob = Math.sin(state.simTimeS * 2.8 + h.oscPhase) * 2.2 * layout.worldScale;
           ctx.save();
           ctx.globalAlpha = 0.32;
@@ -1790,24 +1687,6 @@ export class RiftlineRenderer {
             Math.PI * 2,
           );
           ctx.stroke();
-          if (ht >= w) {
-            ctx.beginPath();
-            ctx.moveTo(-3 * layout.worldScale, hh + 2);
-            ctx.quadraticCurveTo(
-              -5 * layout.worldScale,
-              hh + 7 * layout.worldScale,
-              -2 * layout.worldScale,
-              hh + 11 * layout.worldScale,
-            );
-            ctx.moveTo(3 * layout.worldScale, hh + 2);
-            ctx.quadraticCurveTo(
-              5 * layout.worldScale,
-              hh + 7 * layout.worldScale,
-              2 * layout.worldScale,
-              hh + 11 * layout.worldScale,
-            );
-            ctx.stroke();
-          }
           ctx.restore();
           break;
         }
@@ -1824,9 +1703,9 @@ export class RiftlineRenderer {
           const rad = Math.min(arm * 0.36, 11 * layout.worldScale);
 
           const jellyGrad = ctx.createLinearGradient(-hw, -hh, hw, hh);
-          jellyGrad.addColorStop(0, '#164673');
-          jellyGrad.addColorStop(0.55, '#0C2545');
-          jellyGrad.addColorStop(1, '#143963');
+          jellyGrad.addColorStop(0, palette.bgBottom);
+          jellyGrad.addColorStop(0.55, palette.hazardFill);
+          jellyGrad.addColorStop(1, palette.bgMid2);
           ctx.fillStyle = jellyGrad;
 
           ctx.beginPath();
@@ -1881,7 +1760,7 @@ export class RiftlineRenderer {
             0,
             blink,
             '#FFF7DB',
-            '#FFB085',
+            palette.hazardRim,
           );
           ctx.restore();
 
@@ -1909,62 +1788,46 @@ export class RiftlineRenderer {
           break;
         }
 
-        case 'orb': {
+        case 'orb':
+        case 'comet': {
+          const isComet = kind === 'comet';
           const r = Math.max(8, w * TUNING.ORB_RADIUS_RATIO + 1 * layout.worldScale);
           const tailDir = h.vx > 20 ? -1 : 1;
           const faceDir = -tailDir;
 
-          // Luminous bioluminescent comet wake harmonized with world sky + rim glow
           ctx.save();
           ctx.rotate(-h.angle);
-          const tailLen = r * 2.65;
+          const tailLen = r * (isComet ? 3.8 : 2.65);
           const tailGrad = ctx.createLinearGradient(0, 0, tailDir * tailLen, 0);
           tailGrad.addColorStop(0, palette.hazardRim);
-          tailGrad.addColorStop(0.45, palette.ribbonGlow);
-          tailGrad.addColorStop(1, 'rgba(116, 224, 255, 0)');
-          ctx.globalAlpha = 0.38 * pulse;
+          tailGrad.addColorStop(0.42, palette.ribbonGlow);
+          tailGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+          ctx.globalAlpha = (isComet ? 0.56 : 0.38) * pulse;
           ctx.fillStyle = tailGrad;
           ctx.beginPath();
-          ctx.moveTo(0, -r * 0.72);
+          ctx.moveTo(0, -r * (isComet ? 0.92 : 0.72));
           ctx.lineTo(tailDir * tailLen, 0);
-          ctx.lineTo(0, r * 0.72);
+          ctx.lineTo(0, r * (isComet ? 0.92 : 0.72));
           ctx.closePath();
           ctx.fill();
 
-          if (state.dimensionId === 1) {
-            const finFlap = Math.sin(state.simTimeS * 12 + h.oscPhase) * 0.32;
-            ctx.globalAlpha = 0.34;
-            ctx.fillStyle = palette.ribbonGlow;
-            for (const fSide of [-1, 1] as const) {
-              ctx.save();
-              ctx.translate(tailDir * r * 0.42, fSide * r * 0.92);
-              ctx.rotate(fSide * (0.4 + finFlap));
-              ctx.beginPath();
-              ctx.ellipse(0, 0, r * 0.36, r * 0.2, 0, 0, Math.PI * 2);
-              ctx.fill();
-              ctx.restore();
-            }
-          } else {
-            ctx.globalAlpha = 0.38;
-            ctx.strokeStyle = palette.ribbonGlow;
-            ctx.lineWidth = Math.max(1.2, rimPx * 0.48);
+          if (isComet) {
+            ctx.strokeStyle = palette.hazardRim;
+            ctx.lineWidth = Math.max(1.2, rimPx * 0.55);
+            ctx.globalAlpha = 0.48;
             ctx.beginPath();
-            ctx.arc(0, -r * 0.8, r * 0.48, Math.PI * 0.15, Math.PI * 0.85, true);
+            ctx.moveTo(tailDir * r * 0.7, -r * 0.5);
+            ctx.lineTo(tailDir * tailLen * 0.88, -r * 0.12);
+            ctx.moveTo(tailDir * r * 0.7, r * 0.5);
+            ctx.lineTo(tailDir * tailLen * 0.88, r * 0.12);
             ctx.stroke();
           }
           ctx.restore();
 
-          // Harmonized faceted gemstone-glass core + luminous 3u rim
           const orbGrad = ctx.createRadialGradient(-r * 0.25, -r * 0.25, r * 0.1, 0, 0, r);
-          if (state.dimensionId === 1) {
-            orbGrad.addColorStop(0, '#22598A');
-            orbGrad.addColorStop(0.65, '#0D274A');
-            orbGrad.addColorStop(1, '#091A33');
-          } else {
-            orbGrad.addColorStop(0, '#4E268A');
-            orbGrad.addColorStop(0.65, '#221044');
-            orbGrad.addColorStop(1, '#16092E');
-          }
+          orbGrad.addColorStop(0, palette.bgBottom);
+          orbGrad.addColorStop(0.65, palette.hazardFill);
+          orbGrad.addColorStop(1, palette.bgTop);
           ctx.fillStyle = orbGrad;
           ctx.beginPath();
           ctx.arc(0, 0, r, 0, Math.PI * 2);
@@ -1972,7 +1835,7 @@ export class RiftlineRenderer {
           ctx.stroke();
 
           ctx.shadowBlur = 0;
-          ctx.fillStyle = 'rgba(255, 255, 255, 0.18)';
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.2)';
           ctx.beginPath();
           ctx.arc(faceDir * r * 0.18, -r * 0.26, r * 0.38, 0, Math.PI * 2);
           ctx.fill();
@@ -1986,6 +1849,176 @@ export class RiftlineRenderer {
             Math.max(3, r * 0.27),
             Math.max(1.9, r * 0.18),
             faceDir * 0.45,
+            0,
+            blink,
+            '#FFF8E2',
+            palette.hazardRim,
+          );
+          ctx.restore();
+          break;
+        }
+
+        case 'stalactite': {
+          const dir = h.anchorTop === false ? -1 : 1;
+          const hw = w * 0.5;
+          const tipW = hw * TUNING.STALACTITE_TIP_WIDTH_RATIO;
+          const midY = dir * ht * 0.54;
+          const tipY = dir * ht;
+
+          const spireGrad = ctx.createLinearGradient(-hw, 0, hw, tipY);
+          spireGrad.addColorStop(0, palette.bgBottom);
+          spireGrad.addColorStop(0.55, palette.hazardFill);
+          spireGrad.addColorStop(1, palette.bgTop);
+          ctx.fillStyle = spireGrad;
+
+          ctx.beginPath();
+          ctx.moveTo(-hw, 0);
+          ctx.lineTo(hw, 0);
+          ctx.lineTo(hw * 0.78, midY);
+          ctx.lineTo(tipW * 0.42, tipY - dir * 4);
+          ctx.lineTo(0, tipY);
+          ctx.lineTo(-tipW * 0.42, tipY - dir * 4);
+          ctx.lineTo(-hw * 0.78, midY);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.shadowBlur = 0;
+          const accRgb = this.getRgbTuple(palette.hazardAccent);
+          ctx.strokeStyle = `rgba(${accRgb}, 0.42)`;
+          ctx.lineWidth = Math.max(1.2, rimPx * 0.45);
+          ctx.beginPath();
+          ctx.moveTo(0, dir * 8);
+          ctx.lineTo(0, tipY - dir * 10);
+          ctx.stroke();
+
+          this.drawCuteEyes(
+            ctx,
+            0,
+            dir * ht * 0.28,
+            Math.max(4, hw * 0.34),
+            Math.max(2, hw * 0.16),
+            -0.3,
+            0,
+            blink,
+            '#FFF8E2',
+            palette.hazardRim,
+          );
+          break;
+        }
+
+        case 'pendulum': {
+          const dir = h.anchorTop === false ? -1 : 1;
+          const bx = Math.sin(h.angle) * ht;
+          const by = dir * Math.cos(h.angle) * ht;
+          const bobR = w * 0.5;
+
+          // Subtle swing arc guide so players read the sweep effortlessly
+          ctx.shadowBlur = 0;
+          const swingAmp = h.swingAmp ?? 0.45;
+          ctx.save();
+          ctx.globalAlpha = 0.22;
+          ctx.strokeStyle = palette.hazardRim;
+          ctx.lineWidth = Math.max(1.2, rimPx * 0.4);
+          ctx.setLineDash([5, 6]);
+          ctx.beginPath();
+          const a0 = dir > 0 ? Math.PI * 0.5 - swingAmp : -Math.PI * 0.5 - swingAmp;
+          const a1 = dir > 0 ? Math.PI * 0.5 + swingAmp : -Math.PI * 0.5 + swingAmp;
+          ctx.arc(0, 0, ht, a0, a1);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.restore();
+
+          // Luminous energy chain/rod
+          ctx.strokeStyle = palette.hazardRim;
+          ctx.lineWidth = Math.max(2.5, TUNING.PENDULUM_ROD_HALF_WIDTH_U * 1.45 * layout.worldScale);
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.lineTo(bx, by);
+          ctx.stroke();
+
+          // Anchor crystal jewel
+          ctx.fillStyle = palette.hazardAccent;
+          ctx.beginPath();
+          ctx.arc(0, 0, Math.max(4, bobR * 0.32), 0, Math.PI * 2);
+          ctx.fill();
+
+          // Swinging lantern bob with 3u rim
+          ctx.shadowColor = palette.ribbonGlow;
+          ctx.shadowBlur = 12 * pulse;
+          ctx.fillStyle = palette.hazardFill;
+          ctx.strokeStyle = palette.hazardRim;
+          ctx.lineWidth = rimPx;
+          ctx.beginPath();
+          ctx.arc(bx, by, bobR, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.shadowBlur = 0;
+          this.drawCuteEyes(
+            ctx,
+            bx,
+            by,
+            Math.max(3.2, bobR * 0.34),
+            Math.max(1.8, bobR * 0.2),
+            -0.25,
+            0,
+            blink,
+            '#FFF8E2',
+            palette.hazardRim,
+          );
+          break;
+        }
+
+        case 'pulse_ring': {
+          const baseR = w * 0.5;
+          const liveR = (h.liveRadius ?? h.width * 0.5) * layout.worldScale;
+          const maxR = baseR * (1 + (h.pulseAmp ?? 0));
+
+          // Fairness max-expansion telegraph ring
+          ctx.shadowBlur = 0;
+          ctx.save();
+          ctx.globalAlpha = 0.26;
+          ctx.strokeStyle = palette.hazardRim;
+          ctx.lineWidth = Math.max(1.2, rimPx * 0.42);
+          ctx.setLineDash([6, 6]);
+          ctx.beginPath();
+          ctx.arc(0, 0, maxR, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.restore();
+
+          // Pulsing solar core + luminous 3u rim
+          ctx.shadowColor = palette.hazardRim;
+          ctx.shadowBlur = 14 * pulse;
+          const pGrad = ctx.createRadialGradient(0, 0, liveR * 0.15, 0, 0, liveR);
+          pGrad.addColorStop(0, palette.bgBottom);
+          pGrad.addColorStop(0.65, palette.hazardFill);
+          pGrad.addColorStop(1, palette.bgTop);
+          ctx.fillStyle = pGrad;
+          ctx.strokeStyle = palette.hazardRim;
+          ctx.lineWidth = rimPx;
+          ctx.beginPath();
+          ctx.arc(0, 0, liveR, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.shadowBlur = 0;
+          ctx.strokeStyle = palette.hazardAccent;
+          ctx.lineWidth = Math.max(1.4, rimPx * 0.45);
+          ctx.beginPath();
+          ctx.arc(0, 0, liveR * 0.62, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.save();
+          ctx.rotate(-h.angle);
+          this.drawCuteEyes(
+            ctx,
+            0,
+            0,
+            Math.max(4, liveR * 0.28),
+            Math.max(2.1, liveR * 0.15),
+            -0.3,
             0,
             blink,
             '#FFF8E2',
@@ -2011,13 +2044,13 @@ export class RiftlineRenderer {
 
             const wingGrad = ctx.createLinearGradient(-halfLen, 0, halfLen, 0);
             if (bIdx === 0) {
-              wingGrad.addColorStop(0, '#44207A');
-              wingGrad.addColorStop(0.5, '#25114A');
-              wingGrad.addColorStop(1, '#582E96');
+              wingGrad.addColorStop(0, palette.bgBottom);
+              wingGrad.addColorStop(0.5, palette.hazardFill);
+              wingGrad.addColorStop(1, palette.bgMid2);
             } else {
-              wingGrad.addColorStop(0, '#5A328E');
-              wingGrad.addColorStop(0.5, '#2B1454');
-              wingGrad.addColorStop(1, '#3D206E');
+              wingGrad.addColorStop(0, palette.bgMid2);
+              wingGrad.addColorStop(0.5, palette.hazardFill);
+              wingGrad.addColorStop(1, palette.bgBottom);
             }
             ctx.fillStyle = wingGrad;
 
@@ -2061,7 +2094,7 @@ export class RiftlineRenderer {
           ctx.save();
           ctx.rotate(-h.angle);
           const coreR = Math.max(6, halfThick * 0.78);
-          ctx.fillStyle = '#2B1352';
+          ctx.fillStyle = palette.hazardFill;
           ctx.strokeStyle = palette.hazardRim;
           ctx.lineWidth = Math.max(1.8, rimPx * 0.8);
           ctx.beginPath();
@@ -2097,7 +2130,7 @@ export class RiftlineRenderer {
             0,
             blink,
             '#FFF8E2',
-            '#FF80B5',
+            palette.hazardRim,
           );
           ctx.restore();
           break;
@@ -2111,9 +2144,9 @@ export class RiftlineRenderer {
           const tip = halfThick * 0.85;
 
           const pinGrad = ctx.createRadialGradient(0, 0, halfThick * 0.4, 0, 0, halfLen);
-          pinGrad.addColorStop(0, '#4C2588');
-          pinGrad.addColorStop(0.55, '#25114A');
-          pinGrad.addColorStop(1, '#3A1C6B');
+          pinGrad.addColorStop(0, palette.bgBottom);
+          pinGrad.addColorStop(0.55, palette.hazardFill);
+          pinGrad.addColorStop(1, palette.bgMid2);
           ctx.fillStyle = pinGrad;
 
           ctx.beginPath();
@@ -2193,7 +2226,7 @@ export class RiftlineRenderer {
             0,
             blink,
             '#FFF8E2',
-            '#FF80B5',
+            palette.hazardRim,
           );
           ctx.restore();
           break;
@@ -2208,7 +2241,7 @@ export class RiftlineRenderer {
     ctx: CanvasRenderingContext2D,
     layout: LayoutMetrics,
     state: RenderState,
-    palette: DimensionPalette,
+    palette: RealmPalette,
   ): void {
     for (const s of state.shards) {
       if (s.collected) continue;
@@ -2253,7 +2286,7 @@ export class RiftlineRenderer {
     ctx: CanvasRenderingContext2D,
     layout: LayoutMetrics,
     state: RenderState,
-    palette: DimensionPalette,
+    palette: RealmPalette,
   ): void {
     const p = state.portal;
     if (p.x < state.cameraX - 180 || p.x > state.cameraX + TUNING.WORLD_WIDTH + 180) {
@@ -2312,13 +2345,13 @@ export class RiftlineRenderer {
     ctx: CanvasRenderingContext2D,
     layout: LayoutMetrics,
     state: RenderState,
-    palette: DimensionPalette,
+    palette: RealmPalette,
   ): void {
     const trail = state.particles.trail;
     if (trail.length < 2) return;
 
     const boost = state.particles.boostGlow;
-    const boostColor = state.dimensionId === 1 ? '#45FFA4' : '#FFE875';
+    const boostColor = palette.hazardAccent;
 
     ctx.save();
     ctx.lineCap = 'round';
@@ -2364,7 +2397,7 @@ export class RiftlineRenderer {
     ctx: CanvasRenderingContext2D,
     layout: LayoutMetrics,
     state: RenderState,
-    palette: DimensionPalette,
+    palette: RealmPalette,
   ): void {
     const tr = state.traveler;
     const ix = tr.prevX + state.alpha * (tr.x - tr.prevX);
@@ -2384,32 +2417,157 @@ export class RiftlineRenderer {
       ctx.rotate(-tr.squashNormalAngle);
     }
 
-    const boostRing = state.dimensionId === 1 ? '#4EFFA8' : '#FFE875';
+    const boostRing = palette.hazardAccent;
     ctx.shadowColor = boost > 0.2 ? boostRing : palette.travelerRing;
     ctx.shadowBlur = 14 + boost * 10;
 
-    ctx.strokeStyle = '#FFFFFF';
-    ctx.lineWidth = Math.max(2.6, r * 0.35);
-    ctx.beginPath();
-    ctx.arc(0, 0, r * 0.82, 0, Math.PI * 2);
-    ctx.stroke();
+    switch (state.equippedSkin) {
+      case 'cosmic_donut': {
+        // Glazed nebula donut with luminous white rim & star sprinkles
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = Math.max(3.2, r * 0.44);
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.78, 0, Math.PI * 2);
+        ctx.stroke();
 
-    ctx.shadowBlur = 0;
-    ctx.rotate(iAngle);
-    ctx.strokeStyle = boost > 0.2 ? boostRing : palette.travelerRing;
-    ctx.lineWidth = Math.max(1.5, r * 0.16);
-    for (let i = 0; i < 4; i++) {
-      const a = (i * Math.PI) / 2;
-      ctx.beginPath();
-      ctx.moveTo(Math.cos(a) * r * 0.35, Math.sin(a) * r * 0.35);
-      ctx.lineTo(Math.cos(a) * r * 0.72, Math.sin(a) * r * 0.72);
-      ctx.stroke();
+        ctx.shadowBlur = 0;
+        ctx.rotate(iAngle);
+        ctx.strokeStyle = '#FF8AD4';
+        ctx.lineWidth = Math.max(2, r * 0.26);
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.78, 0, Math.PI * 2);
+        ctx.stroke();
+
+        const sprinkleColors = ['#FFF8D4', '#70F5FF', '#FFE680', '#FFFFFF'];
+        for (let i = 0; i < 6; i++) {
+          const a = (i * Math.PI) / 3;
+          ctx.fillStyle = sprinkleColors[i % sprinkleColors.length];
+          ctx.beginPath();
+          ctx.arc(Math.cos(a) * r * 0.78, Math.sin(a) * r * 0.78, Math.max(1.4, r * 0.1), 0, Math.PI * 2);
+          ctx.fill();
+        }
+        break;
+      }
+
+      case 'neon_tire': {
+        // Turquoise cyber-tread turbine wheel
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = Math.max(2.8, r * 0.38);
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.82, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.shadowBlur = 0;
+        ctx.rotate(iAngle);
+        ctx.strokeStyle = '#4EFFCE';
+        ctx.lineWidth = Math.max(1.8, r * 0.18);
+        ctx.setLineDash([Math.max(3, r * 0.28), Math.max(2.5, r * 0.22)]);
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.88, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        for (let i = 0; i < 6; i++) {
+          const a = (i * Math.PI) / 3;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(a) * r * 0.28, Math.sin(a) * r * 0.28);
+          ctx.lineTo(Math.cos(a) * r * 0.68, Math.sin(a) * r * 0.68);
+          ctx.stroke();
+        }
+        ctx.fillStyle = '#4EFFCE';
+        ctx.beginPath();
+        ctx.arc(0, 0, Math.max(2.2, r * 0.22), 0, Math.PI * 2);
+        ctx.fill();
+        break;
+      }
+
+      case 'prism_wheel': {
+        // 8-facet iridescent crystal spinner inside luminous outer ring
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = Math.max(2.5, r * 0.34);
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.84, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.shadowBlur = 0;
+        ctx.rotate(iAngle);
+        ctx.strokeStyle = '#FFD66E';
+        ctx.fillStyle = 'rgba(255, 214, 110, 0.26)';
+        ctx.lineWidth = Math.max(1.5, r * 0.14);
+        ctx.beginPath();
+        for (let i = 0; i < 8; i++) {
+          const a = (i * Math.PI) / 4;
+          const rr = i % 2 === 0 ? r * 0.72 : r * 0.44;
+          if (i === 0) ctx.moveTo(Math.cos(a) * rr, Math.sin(a) * rr);
+          else ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#FFFFFF';
+        ctx.beginPath();
+        ctx.arc(0, 0, Math.max(2, r * 0.18), 0, Math.PI * 2);
+        ctx.fill();
+        break;
+      }
+
+      case 'star_halo': {
+        // Celestial crown with orbiting star motes
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = Math.max(2.6, r * 0.34);
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.8, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.shadowBlur = 0;
+        ctx.rotate(iAngle);
+        ctx.strokeStyle = '#FFE082';
+        ctx.lineWidth = Math.max(1.5, r * 0.14);
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.52, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.fillStyle = '#FFE082';
+        for (let i = 0; i < 4; i++) {
+          const a = (i * Math.PI) / 2;
+          ctx.beginPath();
+          ctx.arc(Math.cos(a) * r * 1.02, Math.sin(a) * r * 1.02, Math.max(1.6, r * 0.13), 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.fillStyle = '#FFFFFF';
+        ctx.beginPath();
+        ctx.arc(0, 0, Math.max(2.2, r * 0.22), 0, Math.PI * 2);
+        ctx.fill();
+        break;
+      }
+
+      case 'astral_ring':
+      default: {
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = Math.max(2.6, r * 0.35);
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.82, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.shadowBlur = 0;
+        ctx.rotate(iAngle);
+        ctx.strokeStyle = boost > 0.2 ? boostRing : palette.travelerRing;
+        ctx.lineWidth = Math.max(1.5, r * 0.16);
+        for (let i = 0; i < 4; i++) {
+          const a = (i * Math.PI) / 2;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(a) * r * 0.35, Math.sin(a) * r * 0.35);
+          ctx.lineTo(Math.cos(a) * r * 0.72, Math.sin(a) * r * 0.72);
+          ctx.stroke();
+        }
+
+        ctx.fillStyle = palette.travelerCore;
+        ctx.beginPath();
+        ctx.arc(0, 0, Math.max(2, r * 0.19), 0, Math.PI * 2);
+        ctx.fill();
+        break;
+      }
     }
-
-    ctx.fillStyle = palette.travelerCore;
-    ctx.beginPath();
-    ctx.arc(0, 0, Math.max(2, r * 0.19), 0, Math.PI * 2);
-    ctx.fill();
 
     ctx.restore();
   }
@@ -2589,7 +2747,7 @@ export class RiftlineRenderer {
     ctx: CanvasRenderingContext2D,
     layout: LayoutMetrics,
     state: RenderState,
-    palette: DimensionPalette,
+    palette: RealmPalette,
   ): void {
     const echo = state.cursorEcho;
     if (!echo) return;
@@ -2639,7 +2797,7 @@ export class RiftlineRenderer {
     ctx: CanvasRenderingContext2D,
     layout: LayoutMetrics,
     state: RenderState,
-    palette: DimensionPalette,
+    palette: RealmPalette,
   ): void {
     const rightEdgeWorld = state.cameraX + TUNING.WORLD_WIDTH;
     const leadDist = TUNING.BASE_VX * TUNING.TELEGRAPH_LEAD_S;
@@ -2658,7 +2816,7 @@ export class RiftlineRenderer {
       ctx.save();
       ctx.translate(sx, sy);
       ctx.globalAlpha = flash;
-      ctx.fillStyle = state.dimensionId === 1 ? '#FF3B5C' : palette.telegraphColor;
+      ctx.fillStyle = palette.telegraphColor;
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
       ctx.lineWidth = 1.4;
       ctx.beginPath();
@@ -2676,7 +2834,7 @@ export class RiftlineRenderer {
     ctx: CanvasRenderingContext2D,
     layout: LayoutMetrics,
     state: RenderState,
-    palette: DimensionPalette,
+    palette: RealmPalette,
   ): void {
     const { playfield } = layout;
     const cx = playfield.x + playfield.w * 0.5;
@@ -2691,9 +2849,14 @@ export class RiftlineRenderer {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
+    const kickerLabel = state.isBonusRift
+      ? 'BONUS RIFT · ZERO DEATH'
+      : state.levelNumber > TUNING.HANDCRAFTED_LEVEL_COUNT
+        ? `INFINITE LOOP · LEVEL ${state.levelNumber}`
+        : `LEVEL ${state.levelNumber} · DIMENSION ${state.dimensionId}`;
     ctx.fillStyle = palette.ribbonGlow;
     ctx.font = `700 ${kickerPx}px system-ui, -apple-system, sans-serif`;
-    ctx.fillText(`DIMENSION ${state.dimensionId === 1 ? 'I' : 'II'}`, cx, cy - titlePx * 0.92, maxW);
+    ctx.fillText(kickerLabel, cx, cy - titlePx * 0.92, maxW);
 
     ctx.lineJoin = 'round';
     ctx.lineWidth = Math.max(3, titlePx * 0.16);
@@ -2718,7 +2881,7 @@ export class RiftlineRenderer {
     ctx: CanvasRenderingContext2D,
     layout: LayoutMetrics,
     state: RenderState,
-    _palette: DimensionPalette,
+    palette: RealmPalette,
   ): void {
     const labelPx = Math.max(9, Math.min(12, Math.round(layout.playfield.w * 0.032)));
     const sideReserve = Math.max(38, Math.round(labelPx * 3.8));
@@ -2726,8 +2889,9 @@ export class RiftlineRenderer {
     const barH = 6;
     const barX = layout.playfield.x + (layout.playfield.w - barW) * 0.5;
     const barY = layout.playfield.y + layout.playfield.h - 13;
-    const progress = Math.max(0, Math.min(1, state.currentDistanceM / TUNING.LEVEL_LENGTH_M));
-    const pbFrac = Math.max(0, Math.min(1, state.pbDistanceM / TUNING.LEVEL_LENGTH_M));
+    const totalM = Math.max(100, state.levelLengthM);
+    const progress = Math.max(0, Math.min(1, state.currentDistanceM / totalM));
+    const pbFrac = Math.max(0, Math.min(1, state.pbDistanceM / totalM));
 
     ctx.save();
 
@@ -2744,7 +2908,7 @@ export class RiftlineRenderer {
     ctx.fillText('0m', barX - 7, labelY);
 
     ctx.textAlign = 'left';
-    const endLabel = `${TUNING.LEVEL_LENGTH_M}m`;
+    const endLabel = `${totalM}m`;
     ctx.strokeText(endLabel, barX + barW + 7, labelY);
     ctx.fillText(endLabel, barX + barW + 7, labelY);
 
@@ -2760,13 +2924,8 @@ export class RiftlineRenderer {
     // Vivid bioluminescent progress fill
     const fillW = Math.max(4, barW * progress);
     const fillGrad = ctx.createLinearGradient(barX, barY, barX + barW, barY);
-    if (state.dimensionId === 1) {
-      fillGrad.addColorStop(0, '#52D8FF');
-      fillGrad.addColorStop(1, '#58FFA8');
-    } else {
-      fillGrad.addColorStop(0, '#FFD670');
-      fillGrad.addColorStop(1, '#E6A8FF');
-    }
+    fillGrad.addColorStop(0, palette.ribbonGlow);
+    fillGrad.addColorStop(1, palette.hazardAccent);
     ctx.fillStyle = fillGrad;
     ctx.beginPath();
     ctx.roundRect(barX, barY, fillW, barH, 4);
@@ -2802,7 +2961,7 @@ export class RiftlineRenderer {
     }
 
     // Crisp white/cyan location teardrop pin at live distance
-    this.drawLocationPin(ctx, barX + barW * progress, barY + 2, state.dimensionId);
+    this.drawLocationPin(ctx, barX + barW * progress, barY + 2, palette.ribbonGlow);
 
     ctx.restore();
   }
@@ -2811,7 +2970,7 @@ export class RiftlineRenderer {
     ctx: CanvasRenderingContext2D,
     x: number,
     tipY: number,
-    dimensionId: 1 | 2,
+    accentColor: string,
   ): void {
     ctx.save();
     ctx.translate(x, tipY);
@@ -2833,7 +2992,7 @@ export class RiftlineRenderer {
     ctx.stroke();
 
     ctx.shadowBlur = 0;
-    ctx.fillStyle = dimensionId === 1 ? '#29D4FF' : '#4EE8C8';
+    ctx.fillStyle = accentColor;
     ctx.beginPath();
     ctx.arc(0, cy - 1, r * 0.44, 0, Math.PI * 2);
     ctx.fill();
@@ -2897,7 +3056,7 @@ export class RiftlineRenderer {
     layout: LayoutMetrics,
     stageRect: Rect,
     state: RenderState,
-    palette: DimensionPalette,
+    palette: RealmPalette,
   ): void {
     const { padSlot, padActive } = layout;
 
@@ -2908,8 +3067,11 @@ export class RiftlineRenderer {
     ctx.clip();
 
     // Translucent outer pad shelf
-    ctx.fillStyle =
-      state.dimensionId === 1 ? 'rgba(3, 9, 20, 0.84)' : 'rgba(10, 4, 24, 0.86)';
+    const outerRgb = this.getRgbTuple(palette.ambientOuter);
+    const topRgb = this.getRgbTuple(palette.bgTop);
+    const botRgb = this.getRgbTuple(palette.bgBottom);
+    const glowRgb = this.getRgbTuple(palette.ribbonGlow);
+    ctx.fillStyle = `rgba(${outerRgb}, 0.86)`;
     ctx.fillRect(padSlot.x, padSlot.y, padSlot.w, padSlot.h);
 
     // Bold dimensional horizon bar separating playfield from bottom drawing pad
@@ -2919,15 +3081,12 @@ export class RiftlineRenderer {
       const barH = Math.max(4, Math.min(7, gapAbovePad));
       const hx = stageRect.x;
       const hw = stageRect.w;
-      const horizonColor = state.dimensionId === 1 ? '#297299' : '#8C3B88';
-      const horizonTop = state.dimensionId === 1 ? '#64D9FF' : '#E6A8FF';
-      const horizonBot = state.dimensionId === 1 ? '#0E2D45' : '#331147';
 
-      ctx.fillStyle = horizonColor;
+      ctx.fillStyle = palette.bgBottom;
       ctx.fillRect(hx, padSlot.y, hw, barH);
-      ctx.fillStyle = horizonTop;
+      ctx.fillStyle = palette.ribbonGlow;
       ctx.fillRect(hx, padSlot.y, hw, 1.5);
-      ctx.fillStyle = horizonBot;
+      ctx.fillStyle = palette.bgTop;
       ctx.fillRect(hx, padSlot.y + barH - 1.5, hw, 1.5);
     } else {
       ctx.strokeStyle = palette.ribbonGlow;
@@ -2944,16 +3103,10 @@ export class RiftlineRenderer {
       padActive.x,
       padActive.y + padActive.h,
     );
-    if (state.dimensionId === 1) {
-      padFill.addColorStop(0, 'rgba(10, 26, 48, 0.76)');
-      padFill.addColorStop(1, 'rgba(6, 16, 32, 0.88)');
-    } else {
-      padFill.addColorStop(0, 'rgba(26, 12, 48, 0.78)');
-      padFill.addColorStop(1, 'rgba(15, 7, 30, 0.88)');
-    }
+    padFill.addColorStop(0, `rgba(${botRgb}, 0.78)`);
+    padFill.addColorStop(1, `rgba(${topRgb}, 0.88)`);
     ctx.fillStyle = padFill;
-    ctx.strokeStyle =
-      state.dimensionId === 1 ? 'rgba(118, 222, 255, 0.42)' : 'rgba(230, 168, 255, 0.42)';
+    ctx.strokeStyle = `rgba(${glowRgb}, 0.44)`;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.roundRect(padActive.x, padActive.y, padActive.w, padActive.h, 12);

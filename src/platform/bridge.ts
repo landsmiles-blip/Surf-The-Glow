@@ -1,43 +1,57 @@
-import { TUNING } from '../tuning.ts';
+import { SKINS, TUNING, type SkinId } from '../tuning.ts';
 
 /**
- * Playgama Bridge Adapter (C4 — Sole SDK Owner).
+ * Playgama Bridge Adapter (C4 — Sole SDK Owner, D013 Phase 3).
  * - NEVER calls window.ytgame directly (Playgama Bridge owns YouTube lifecycle).
- * - Enforces exact 7-step boot order, load-before-save gate, versioned save migration (v1 -> v2),
- *   try/catch localStorage safety, and two-flag audio/pause state machine.
+ * - Enforces exact 7-step boot order, load-before-save gate, versioned save migration (v1/v2 -> v3),
+ *   try/catch localStorage safety, two-flag audio/pause state machine, and compliant Rewarded/Interstitial ads.
  */
 
-export interface SaveDataV2 {
-  v: 2;
-  unlockedDimension: 1 | 2;
-  pb: {
-    '1': number;
-    '2': number;
-  };
-  bestStars: {
-    '1': number;
-    '2': number;
-  };
+export interface SaveDataV3 {
+  v: 3;
+  highestUnlockedLevel: number;
+  currentLevel: number;
+  levelPb: number[];
+  levelStars: number[];
+  infiniteBestLevel: number;
+  infiniteCurrentPbM: number;
+  infiniteClears: number;
+  totalShards: number;
+  unlockedSkins: SkinId[];
+  equippedSkin: SkinId;
   settings: {
     leftHandPad: boolean;
   };
 }
 
-export function createDefaultSave(): SaveDataV2 {
+const VALID_SKIN_IDS = new Set<string>(SKINS.map((s) => s.id));
+
+function sanitizeSkinId(id: unknown): SkinId {
+  return typeof id === 'string' && VALID_SKIN_IDS.has(id) ? (id as SkinId) : 'astral_ring';
+}
+
+export function createDefaultSave(): SaveDataV3 {
   return {
-    v: 2,
-    unlockedDimension: 1,
-    pb: { '1': 0, '2': 0 },
-    bestStars: { '1': 0, '2': 0 },
+    v: 3,
+    highestUnlockedLevel: 1,
+    currentLevel: 1,
+    levelPb: new Array<number>(TUNING.HANDCRAFTED_LEVEL_COUNT).fill(0),
+    levelStars: new Array<number>(TUNING.HANDCRAFTED_LEVEL_COUNT).fill(0),
+    infiniteBestLevel: 21,
+    infiniteCurrentPbM: 0,
+    infiniteClears: 0,
+    totalShards: 0,
+    unlockedSkins: ['astral_ring'],
+    equippedSkin: 'astral_ring',
     settings: { leftHandPad: false },
   };
 }
 
 /**
- * Versioned migration from v1 (flat keys) or partial/corrupt payloads to SaveDataV2.
- * Pure & deterministic for H5′ round-trip verification.
+ * Versioned migration from v1 (flat keys), v2 (2-dimension slice), or partial/corrupt payloads to SaveDataV3.
+ * Pure & deterministic for H5′ round-trip verification; guaranteed well under 16 KiB.
  */
-export function migrateSave(raw: unknown): SaveDataV2 {
+export function migrateSave(raw: unknown): SaveDataV3 {
   const def = createDefaultSave();
   if (!raw) return def;
 
@@ -56,53 +70,79 @@ export function migrateSave(raw: unknown): SaveDataV2 {
   }
   if (!obj) return def;
 
-  const num = (v: unknown, min = 0, max = 600): number => {
+  const num = (v: unknown, min = 0, max: number = TUNING.LEVEL_LENGTH_MAX_M): number => {
     const n = typeof v === 'number' && Number.isFinite(v) ? v : 0;
     return Math.max(min, Math.min(max, n));
   };
 
   if (obj.v === 1) {
     const unlocked = obj.unlocked === 2 || obj.unlockedDimension === 2 ? 2 : 1;
-    return {
-      v: 2,
-      unlockedDimension: unlocked,
-      pb: {
-        '1': num(obj.pb1 ?? obj.bestDistance1),
-        '2': num(obj.pb2 ?? obj.bestDistance2),
-      },
-      bestStars: {
-        '1': Math.round(num(obj.stars1, 0, 3)),
-        '2': Math.round(num(obj.stars2, 0, 3)),
-      },
-      settings: {
-        leftHandPad: Boolean(obj.leftHand ?? obj.leftHandPad),
-      },
-    };
+    const pb1 = num(obj.pb1 ?? obj.bestDistance1);
+    const pb2 = num(obj.pb2 ?? obj.bestDistance2);
+    const s1 = Math.round(num(obj.stars1, 0, 3));
+    const s2 = Math.round(num(obj.stars2, 0, 3));
+    def.levelPb[0] = pb1;
+    def.levelPb[4] = pb2; // Legacy Dimension 2 maps to Level 5 (Dimension II Stage 1)
+    def.levelStars[0] = s1;
+    def.levelStars[4] = s2;
+    def.highestUnlockedLevel = unlocked >= 2 ? 5 : 1;
+    def.currentLevel = 1;
+    def.settings.leftHandPad = Boolean(obj.leftHand ?? obj.leftHandPad);
+    return def;
   }
 
-  const pbRec = (obj.pb && typeof obj.pb === 'object' ? obj.pb : {}) as Record<string, unknown>;
-  const starsRec = (
-    obj.bestStars && typeof obj.bestStars === 'object' ? obj.bestStars : {}
-  ) as Record<string, unknown>;
+  if (obj.v === 2) {
+    const pbRec = (obj.pb && typeof obj.pb === 'object' ? obj.pb : {}) as Record<string, unknown>;
+    const starsRec = (
+      obj.bestStars && typeof obj.bestStars === 'object' ? obj.bestStars : {}
+    ) as Record<string, unknown>;
+    const settingsRec = (
+      obj.settings && typeof obj.settings === 'object' ? obj.settings : {}
+    ) as Record<string, unknown>;
+
+    def.levelPb[0] = num(pbRec['1']);
+    def.levelPb[4] = num(pbRec['2']);
+    def.levelStars[0] = Math.round(num(starsRec['1'], 0, 3));
+    def.levelStars[4] = Math.round(num(starsRec['2'], 0, 3));
+    def.highestUnlockedLevel = obj.unlockedDimension === 2 ? 5 : 1;
+    def.currentLevel = 1;
+    def.settings.leftHandPad = Boolean(settingsRec.leftHandPad);
+    return def;
+  }
+
+  // v3 (or partial v3)
+  const rawPb = Array.isArray(obj.levelPb) ? obj.levelPb : [];
+  const rawStars = Array.isArray(obj.levelStars) ? obj.levelStars : [];
+  for (let i = 0; i < TUNING.HANDCRAFTED_LEVEL_COUNT; i++) {
+    def.levelPb[i] = num(rawPb[i], 0, TUNING.LEVEL_LENGTH_MAX_M);
+    def.levelStars[i] = Math.round(num(rawStars[i], 0, 3));
+  }
+
+  def.highestUnlockedLevel = Math.max(1, Math.round(num(obj.highestUnlockedLevel, 1, 99999)));
+  def.currentLevel = Math.max(1, Math.round(num(obj.currentLevel, 1, 99999)));
+  def.infiniteBestLevel = Math.max(21, Math.round(num(obj.infiniteBestLevel, 21, 99999)));
+  def.infiniteCurrentPbM = num(obj.infiniteCurrentPbM, 0, TUNING.LEVEL_LENGTH_MAX_M);
+  def.infiniteClears = Math.max(0, Math.round(num(obj.infiniteClears, 0, 999999)));
+  def.totalShards = Math.max(0, Math.round(num(obj.totalShards, 0, 9999999)));
+
+  const skinSet = new Set<SkinId>(['astral_ring']);
+  if (Array.isArray(obj.unlockedSkins)) {
+    for (const s of obj.unlockedSkins) {
+      if (typeof s === 'string' && VALID_SKIN_IDS.has(s)) {
+        skinSet.add(s as SkinId);
+      }
+    }
+  }
+  def.unlockedSkins = [...skinSet];
+  const eq = sanitizeSkinId(obj.equippedSkin);
+  def.equippedSkin = skinSet.has(eq) ? eq : 'astral_ring';
+
   const settingsRec = (
     obj.settings && typeof obj.settings === 'object' ? obj.settings : {}
   ) as Record<string, unknown>;
+  def.settings.leftHandPad = Boolean(settingsRec.leftHandPad);
 
-  return {
-    v: 2,
-    unlockedDimension: obj.unlockedDimension === 2 ? 2 : 1,
-    pb: {
-      '1': num(pbRec['1']),
-      '2': num(pbRec['2']),
-    },
-    bestStars: {
-      '1': Math.round(num(starsRec['1'], 0, 3)),
-      '2': Math.round(num(starsRec['2'], 0, 3)),
-    },
-    settings: {
-      leftHandPad: Boolean(settingsRec.leftHandPad),
-    },
-  };
+  return def;
 }
 
 interface PlaygamaBridgeGlobal {
@@ -123,7 +163,9 @@ interface PlaygamaBridgeGlobal {
   };
   advertisement?: {
     isRewardedSupported?: boolean;
+    isInterstitialSupported?: boolean;
     showRewarded?: (placement?: string) => void;
+    showInterstitial?: () => void;
     on?: (event: string, cb: (state: string) => void) => void;
   };
 }
@@ -134,8 +176,9 @@ declare global {
   }
 }
 
-const SAVE_STORAGE_KEY = 'surf_the_glow_save_v2';
-const LEGACY_SAVE_STORAGE_KEY = 'riftline_save_v2';
+const SAVE_STORAGE_KEY = 'surf_the_glow_save_v3';
+const LEGACY_V2_STORAGE_KEY = 'surf_the_glow_save_v2';
+const LEGACY_RIFTLINE_STORAGE_KEY = 'riftline_save_v2';
 
 export interface LifecycleListener {
   onAudioEnabledChange?: (enabled: boolean) => void;
@@ -149,12 +192,16 @@ export class PlatformBridgeAdapter {
   private gameReadySent = false;
   private audioEnabled = true;
   private paused = false;
-  private saveData: SaveDataV2 = createDefaultSave();
+  private saveData: SaveDataV3 = createDefaultSave();
   private memoryStorage: Map<string, string> = new Map();
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingSave = false;
   private listeners: LifecycleListener[] = [];
+
   private rewardedCallback: (() => void) | null = null;
+  private rewardedClosedCallback: ((rewarded: boolean) => void) | null = null;
+  private rewardedGrantedThisShow = false;
+  private interstitialCallback: (() => void) | null = null;
 
   /** Diagnostic trace verifying the exact 7-step boot sequence in H5′ */
   readonly bootTrace: string[] = [];
@@ -183,7 +230,21 @@ export class PlatformBridgeAdapter {
     return this.paused;
   }
 
-  getSave(): SaveDataV2 {
+  get isRewardedSupported(): boolean {
+    return Boolean(
+      this.bridge?.advertisement?.isRewardedSupported &&
+        this.bridge.advertisement.showRewarded,
+    );
+  }
+
+  get isInterstitialSupported(): boolean {
+    return Boolean(
+      this.bridge?.advertisement?.isInterstitialSupported &&
+        this.bridge.advertisement.showInterstitial,
+    );
+  }
+
+  getSave(): SaveDataV3 {
     return this.saveData;
   }
 
@@ -203,7 +264,7 @@ export class PlatformBridgeAdapter {
       try {
         await this.bridge.initialize();
       } catch (err) {
-        console.warn('[RiftlineBridge] Bridge initialize fallback to mock:', err);
+        console.warn('[SurfTheGlowBridge] Bridge initialize fallback to mock:', err);
         this.bridge = null;
         this.isMockMode = true;
       }
@@ -232,18 +293,37 @@ export class PlatformBridgeAdapter {
         this.setPaused(state === 'hidden');
       });
     }
-    // Rewarded ad stub: ONLY grant reward on exact 'rewarded' state
+
+    // Rewarded ads: ONLY grant reward on exact 'rewarded' state (single-claim locked)
     if (this.bridge?.advertisement?.on) {
       this.bridge.advertisement.on('rewarded_state_changed', (state) => {
         if (state === 'opened') {
           this.setPaused(true);
         } else if (state === 'rewarded') {
+          this.rewardedGrantedThisShow = true;
           const cb = this.rewardedCallback;
           this.rewardedCallback = null;
           if (cb) cb();
         } else if (state === 'closed' || state === 'failed') {
           this.rewardedCallback = null;
           this.setPaused(false);
+          const done = this.rewardedClosedCallback;
+          this.rewardedClosedCallback = null;
+          const granted = this.rewardedGrantedThisShow;
+          this.rewardedGrantedThisShow = false;
+          if (done) done(granted);
+        }
+      });
+
+      // Interstitial ads: pause audio/sim during ad, resume cleanly on closed/failed
+      this.bridge.advertisement.on('interstitial_state_changed', (state) => {
+        if (state === 'opened') {
+          this.setPaused(true);
+        } else if (state === 'closed' || state === 'failed') {
+          this.setPaused(false);
+          const cb = this.interstitialCallback;
+          this.interstitialCallback = null;
+          if (cb) cb();
         }
       });
     }
@@ -256,21 +336,23 @@ export class PlatformBridgeAdapter {
     }
   }
 
-  /** Step 4 of 7-step boot: load & migrate save BEFORE any save() can execute (supports legacy riftline_save_v2). */
-  async loadSave(): Promise<SaveDataV2> {
+  /** Step 4 of 7-step boot: load & migrate save BEFORE any save() can execute (v1/v2 -> v3). */
+  async loadSave(): Promise<SaveDataV3> {
     let raw: unknown = null;
     if (this.bridge?.storage?.get) {
       try {
         raw = await this.bridge.storage.get(SAVE_STORAGE_KEY);
-        if (!raw) {
-          raw = await this.bridge.storage.get(LEGACY_SAVE_STORAGE_KEY);
-        }
+        if (!raw) raw = await this.bridge.storage.get(LEGACY_V2_STORAGE_KEY);
+        if (!raw) raw = await this.bridge.storage.get(LEGACY_RIFTLINE_STORAGE_KEY);
       } catch {
         raw = null;
       }
     }
     if (!raw) {
-      raw = this.safeLocalRead(SAVE_STORAGE_KEY) ?? this.safeLocalRead(LEGACY_SAVE_STORAGE_KEY);
+      raw =
+        this.safeLocalRead(SAVE_STORAGE_KEY) ??
+        this.safeLocalRead(LEGACY_V2_STORAGE_KEY) ??
+        this.safeLocalRead(LEGACY_RIFTLINE_STORAGE_KEY);
     }
     this.saveData = migrateSave(raw);
     this.saveLoaded = true;
@@ -294,9 +376,9 @@ export class PlatformBridgeAdapter {
 
   /**
    * Persist save state. Strict NO-OP until loadSave() has resolved (load-before-save gate).
-   * Debounced to <= 1 write per 2s unless `immediate = true` (run end).
+   * Debounced to <= 1 write per 2s unless `immediate = true` (run end / shop unlock).
    */
-  updateSave(mutator: (draft: SaveDataV2) => void, immediate = false): boolean {
+  updateSave(mutator: (draft: SaveDataV3) => void, immediate = false): boolean {
     if (!this.saveLoaded) {
       return false;
     }
@@ -325,7 +407,7 @@ export class PlatformBridgeAdapter {
     this.pendingSave = false;
     const serialized = JSON.stringify(this.saveData);
     if (serialized.length > TUNING.SAVE_MAX_BYTES) {
-      console.warn('[RiftlineBridge] Save payload exceeds 16 KiB limit; write skipped.');
+      console.warn('[SurfTheGlowBridge] Save payload exceeds 16 KiB limit; write skipped.');
       return false;
     }
     this.safeLocalWrite(SAVE_STORAGE_KEY, serialized);
@@ -339,17 +421,50 @@ export class PlatformBridgeAdapter {
     return true;
   }
 
-  /** Stub for Phase 3 rewarded ads (never invoked automatically in Slice 1). */
-  requestRewarded(placement: string, onRewardGranted: () => void): boolean {
-    if (
-      !this.bridge?.advertisement?.isRewardedSupported ||
-      !this.bridge.advertisement.showRewarded
-    ) {
+  /**
+   * Opt-in Rewarded Ad request (x2-x5 Portal Victory multiplier).
+   * Grants reward ONLY on REWARDED_STATE_CHANGED === 'rewarded'.
+   */
+  requestRewarded(
+    placement: string,
+    onRewardGranted: () => void,
+    onClosed?: (rewarded: boolean) => void,
+  ): boolean {
+    if (!this.isRewardedSupported || !this.bridge?.advertisement?.showRewarded) {
       return false;
     }
+    this.rewardedGrantedThisShow = false;
     this.rewardedCallback = onRewardGranted;
-    this.bridge.advertisement.showRewarded(placement);
-    return true;
+    this.rewardedClosedCallback = onClosed ?? null;
+    try {
+      this.bridge.advertisement.showRewarded(placement);
+      return true;
+    } catch {
+      this.rewardedCallback = null;
+      this.rewardedClosedCallback = null;
+      return false;
+    }
+  }
+
+  /**
+   * Delegate interstitial timing strictly to Playgama Bridge on natural transitions.
+   * Never call during active gameplay or during the first 3 retries.
+   */
+  requestInterstitial(onComplete: () => void): boolean {
+    if (!this.isInterstitialSupported || !this.bridge?.advertisement?.showInterstitial) {
+      onComplete();
+      return false;
+    }
+    this.interstitialCallback = onComplete;
+    try {
+      this.bridge.advertisement.showInterstitial();
+      return true;
+    } catch {
+      const cb = this.interstitialCallback;
+      this.interstitialCallback = null;
+      if (cb) cb();
+      return false;
+    }
   }
 
   /** Mock/QA controls for toggling platform pause & mute locally. */

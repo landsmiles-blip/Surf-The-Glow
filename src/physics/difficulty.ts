@@ -1,0 +1,279 @@
+import { TUNING } from '../tuning.ts';
+import type { Hazard } from './types.ts';
+
+export interface EncounterCorridor {
+  x: number;
+  centerY: number;
+  gapU: number;
+  topBoundY: number;
+  bottomBoundY: number;
+}
+
+export interface LevelDifficultyMetrics {
+  levelNumber: number;
+  dimensionId: number;
+  stage: number;
+  lengthM: number;
+  hazardCount: number;
+  dynamicCount: number;
+  hazardsPer100m: number;
+  minGapU: number;
+  minClearanceRatio: number;
+  meanAbsGateSlope: number;
+  nDensity: number;
+  nTightness: number;
+  dynamicShare: number;
+  nVertDelta: number;
+  nLength: number;
+  D: number;
+  encounters: EncounterCorridor[];
+}
+
+function clamp01(v: number): number {
+  return Math.max(0, Math.min(1, v));
+}
+
+function hazardVerticalSpan(h: Hazard): [number, number] {
+  const amp = h.oscAmp ?? 0;
+  switch (h.kind) {
+    case 'monolith': {
+      const c = Math.abs(Math.cos(h.angle));
+      const s = Math.abs(Math.sin(h.angle));
+      const halfY = h.width * 0.5 * s + h.height * 0.5 * c;
+      return [h.baseY - amp - halfY, h.baseY + amp + halfY];
+    }
+    case 'l_shard': {
+      const halfMax = Math.hypot(h.width * 0.5, h.height * 0.5);
+      // Use axis-aligned span when unrotated / PI-rotated for clean corridor math
+      const nearAxis = Math.abs(Math.sin(h.angle)) < 0.05;
+      const halfY = nearAxis ? h.height * 0.5 : halfMax;
+      return [h.baseY - amp - halfY, h.baseY + amp + halfY];
+    }
+    case 'orb':
+    case 'comet': {
+      const r = h.width * TUNING.ORB_RADIUS_RATIO;
+      return [h.baseY - amp - r, h.baseY + amp + r];
+    }
+    case 'crystal_cross': {
+      // Rotating 4-arm pinwheel sweeps radius = width * 0.5
+      const r = h.width * 0.5;
+      return [h.baseY - amp - r, h.baseY + amp + r];
+    }
+    case 'twin_petal': {
+      const r = h.width * 0.5;
+      return [h.baseY - amp - r, h.baseY + amp + r];
+    }
+    case 'stalactite': {
+      const topDir = h.anchorTop === false ? -1 : 1;
+      return topDir > 0 ? [h.y, h.y + h.height] : [h.y - h.height, h.y];
+    }
+    case 'pendulum': {
+      const dir = h.anchorTop === false ? -1 : 1;
+      const bobR = h.width * 0.5;
+      const tipY = h.y + dir * h.height;
+      const minY = Math.min(h.y, tipY - bobR);
+      const maxY = Math.max(h.y, tipY + bobR);
+      return [minY, maxY];
+    }
+    case 'pulse_ring': {
+      const maxR = h.width * 0.5 * (1 + (h.pulseAmp ?? 0));
+      return [h.baseY - amp - maxR, h.baseY + amp + maxR];
+    }
+  }
+}
+
+export function isHazardDynamic(h: Hazard): boolean {
+  return (
+    h.vx !== 0 ||
+    h.vy !== 0 ||
+    h.oscAmp > 0 ||
+    h.angularSpeed !== 0 ||
+    (h.swingAmp ?? 0) > 0 ||
+    (h.pulseAmp ?? 0) > 0
+  );
+}
+
+/**
+ * Cluster hazards longitudinally (<= 120u apart) and compute each encounter's widest
+ * unobstructed vertical safe corridor inside [PLAYFIELD_CEILING_Y, PLAYFIELD_FLOOR_Y].
+ */
+export function computeEncounterCorridors(hazards: readonly Hazard[]): EncounterCorridor[] {
+  if (hazards.length === 0) return [];
+  const sorted = [...hazards].sort((a, b) => (a.meetX ?? a.x) - (b.meetX ?? b.x));
+
+  const clusters: Hazard[][] = [];
+  for (const h of sorted) {
+    const hx = h.meetX ?? h.x;
+    const prev = clusters[clusters.length - 1];
+    if (!prev) {
+      clusters.push([h]);
+    } else {
+      const lastX = prev[prev.length - 1].meetX ?? prev[prev.length - 1].x;
+      if (hx - lastX <= TUNING.DIFFICULTY_ENCOUNTER_CLUSTER_U) {
+        prev.push(h);
+      } else {
+        clusters.push([h]);
+      }
+    }
+  }
+
+  const ceiling: number = TUNING.PLAYFIELD_CEILING_Y;
+  const floor: number = TUNING.PLAYFIELD_FLOOR_Y;
+  const corridors: EncounterCorridor[] = [];
+
+  for (const cluster of clusters) {
+    const meanX =
+      cluster.reduce((acc, h) => acc + (h.meetX ?? h.x), 0) / cluster.length;
+    const intervals = cluster
+      .map((h) => {
+        const [y0, y1] = hazardVerticalSpan(h);
+        return [Math.max(ceiling, y0), Math.min(floor, y1)] as [number, number];
+      })
+      .filter(([y0, y1]) => y1 > y0)
+      .sort((a, b) => a[0] - b[0]);
+
+    const merged: Array<[number, number]> = [];
+    for (const iv of intervals) {
+      const last = merged[merged.length - 1];
+      if (!last || iv[0] > last[1]) {
+        merged.push([iv[0], iv[1]]);
+      } else {
+        last[1] = Math.max(last[1], iv[1]);
+      }
+    }
+
+    let bestGap = 0;
+    let bestTop = ceiling;
+    let bestBot = floor;
+    let cursor = ceiling;
+    for (const [b0, b1] of merged) {
+      if (b0 > cursor) {
+        const g = b0 - cursor;
+        if (g > bestGap) {
+          bestGap = g;
+          bestTop = cursor;
+          bestBot = b0;
+        }
+      }
+      cursor = Math.max(cursor, b1);
+    }
+    if (floor > cursor) {
+      const g = floor - cursor;
+      if (g > bestGap) {
+        bestGap = g;
+        bestTop = cursor;
+        bestBot = floor;
+      }
+    }
+
+    corridors.push({
+      x: meanX,
+      centerY: (bestTop + bestBot) * 0.5,
+      gapU: bestGap,
+      topBoundY: bestTop,
+      bottomBoundY: bestBot,
+    });
+  }
+
+  return corridors;
+}
+
+/**
+ * Exact 5-Term Difficulty Index D(L) (Locked Decision D015 — Source 16):
+ * D(L) = 0.25*nDensity + 0.25*nTightness + 0.20*DynamicShare + 0.15*nVertDelta + 0.15*nLength
+ */
+export function computeLevelDifficulty(params: {
+  levelNumber: number;
+  dimensionId: number;
+  stage: number;
+  lengthM: number;
+  hazards: readonly Hazard[];
+}): LevelDifficultyMetrics {
+  const { levelNumber, dimensionId, stage, lengthM, hazards } = params;
+  const hazardCount = hazards.length;
+  const hazardsPer100m = hazardCount / Math.max(1, lengthM / 100);
+  const nDensity = clamp01(
+    (hazardsPer100m - TUNING.DIFFICULTY_DENSITY_MIN) /
+      (TUNING.DIFFICULTY_DENSITY_MAX - TUNING.DIFFICULTY_DENSITY_MIN),
+  );
+
+  const encounters = computeEncounterCorridors(hazards);
+  let minGapU = TUNING.PLAYFIELD_FLOOR_Y - TUNING.PLAYFIELD_CEILING_Y;
+  for (const enc of encounters) {
+    if (enc.gapU < minGapU) minGapU = enc.gapU;
+  }
+
+  const minClearanceRatio = minGapU / TUNING.DIFFICULTY_TRAVELER_DIAMETER_U;
+  const invLoose = 1 / TUNING.DIFFICULTY_CLEARANCE_LOOSE;
+  const invTight = 1 / TUNING.DIFFICULTY_CLEARANCE_TIGHT;
+  const nTightness = clamp01((1 / Math.max(0.1, minClearanceRatio) - invLoose) / (invTight - invLoose));
+
+  let dynamicCount = 0;
+  for (const h of hazards) {
+    if (isHazardDynamic(h)) dynamicCount++;
+  }
+  const dynamicShare = hazardCount > 0 ? dynamicCount / hazardCount : 0;
+
+  let slopeSum = 0;
+  let slopeCount = 0;
+  for (let i = 0; i + 1 < encounters.length; i++) {
+    const dx = Math.max(1, encounters[i + 1].x - encounters[i].x);
+    const dy = Math.abs(encounters[i + 1].centerY - encounters[i].centerY);
+    slopeSum += dy / dx;
+    slopeCount++;
+  }
+  const meanAbsGateSlope = slopeCount > 0 ? slopeSum / slopeCount : 0;
+  const nVertDelta = clamp01(
+    (meanAbsGateSlope - TUNING.DIFFICULTY_SLOPE_MIN) /
+      (TUNING.DIFFICULTY_SLOPE_MAX - TUNING.DIFFICULTY_SLOPE_MIN),
+  );
+
+  const nLength = clamp01(
+    (lengthM - TUNING.LEVEL_LENGTH_MIN_M) /
+      (TUNING.LEVEL_LENGTH_MAX_M - TUNING.LEVEL_LENGTH_MIN_M),
+  );
+
+  const D =
+    0.25 * nDensity +
+    0.25 * nTightness +
+    0.20 * dynamicShare +
+    0.15 * nVertDelta +
+    0.15 * nLength;
+
+  return {
+    levelNumber,
+    dimensionId,
+    stage,
+    lengthM,
+    hazardCount,
+    dynamicCount,
+    hazardsPer100m,
+    minGapU,
+    minClearanceRatio,
+    meanAbsGateSlope,
+    nDensity,
+    nTightness,
+    dynamicShare,
+    nVertDelta,
+    nLength,
+    D,
+    encounters,
+  };
+}
+
+export function relativeLuminance(hex: string): number {
+  const clean = hex.startsWith('#') ? hex.slice(1) : hex;
+  const r = parseInt(clean.slice(0, 2), 16) / 255;
+  const g = parseInt(clean.slice(2, 4), 16) / 255;
+  const b = parseInt(clean.slice(4, 6), 16) / 255;
+  const toLin = (c: number) => (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
+  return 0.2126 * toLin(r) + 0.7152 * toLin(g) + 0.0722 * toLin(b);
+}
+
+export function wcagContrastRatio(hexA: string, hexB: string): number {
+  const l1 = relativeLuminance(hexA);
+  const l2 = relativeLuminance(hexB);
+  const hi = Math.max(l1, l2);
+  const lo = Math.min(l1, l2);
+  return (hi + 0.05) / (lo + 0.05);
+}

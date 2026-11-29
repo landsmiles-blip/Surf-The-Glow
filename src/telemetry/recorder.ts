@@ -1,4 +1,4 @@
-import { TUNING } from '../tuning.ts';
+import { TUNING, type DimensionId } from '../tuning.ts';
 import type { LayoutMode } from '../layout/viewport.ts';
 import type { ActiveStroke, Hazard, Vec2 } from '../physics/types.ts';
 
@@ -18,7 +18,9 @@ export interface DeathTelemetry {
 
 export interface RunRecord {
   runId: number;
-  dimensionId: 1 | 2;
+  levelNumber: number;
+  dimensionId: DimensionId;
+  levelLengthM: number;
   viewport: string;
   orientation: LayoutMode;
   pointerType: string;
@@ -59,7 +61,9 @@ export class TelemetryRecorder {
   }
 
   startRun(
-    dimensionId: 1 | 2,
+    levelNumber: number,
+    dimensionId: DimensionId,
+    levelLengthM: number,
     viewportW: number,
     viewportH: number,
     orientation: LayoutMode,
@@ -69,7 +73,9 @@ export class TelemetryRecorder {
     this.runStartMs = performance.now();
     this.currentRun = {
       runId: this.nextRunId++,
+      levelNumber,
       dimensionId,
+      levelLengthM,
       viewport: `${viewportW}x${viewportH}`,
       orientation,
       pointerType: 'unknown',

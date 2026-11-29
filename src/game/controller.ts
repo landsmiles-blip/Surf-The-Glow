@@ -5,7 +5,11 @@ import {
   pointInRect,
   type LayoutMetrics,
 } from '../layout/viewport.ts';
-import { createLevel, type LevelDefinition } from '../physics/levels.ts';
+import {
+  createBonusRift,
+  createLevel,
+  type LevelDefinition,
+} from '../physics/levels.ts';
 import { RibbonStore } from '../physics/ribbon.ts';
 import { stepPhysics } from '../physics/solver.ts';
 import type { TravelerState } from '../physics/types.ts';
@@ -13,7 +17,15 @@ import type { PlatformBridgeAdapter } from '../platform/bridge.ts';
 import { ParticlePool } from '../render/particles.ts';
 import { RiftlineRenderer, type PadInkSample } from '../render/renderer.ts';
 import { TelemetryRecorder } from '../telemetry/recorder.ts';
-import { getDimensionPalette, TUNING } from '../tuning.ts';
+import {
+  getDimensionPalette,
+  getSkinSpec,
+  REALMS,
+  SKINS,
+  TUNING,
+  type DimensionId,
+  type SkinId,
+} from '../tuning.ts';
 
 export type GamePhase = 'ready' | 'playing' | 'warping' | 'dying' | 'dead' | 'complete';
 
@@ -21,6 +33,7 @@ export interface HudElements {
   canvas: HTMLCanvasElement;
   dimBadge: HTMLElement;
   shardCount: HTMLElement;
+  shopBtn: HTMLButtonElement;
   muteBtn: HTMLButtonElement;
   pauseBtn: HTMLButtonElement;
   failCard: HTMLElement;
@@ -34,13 +47,18 @@ export interface HudElements {
   completeTitle: HTMLElement;
   completeStars: HTMLElement;
   completeUnlockBanner: HTMLElement;
+  rewardedPanel: HTMLElement;
+  multNeedle: HTMLElement;
+  claimMultBtn: HTMLButtonElement;
   completeNextBtn: HTMLButtonElement;
   completeReplayBtn: HTMLButtonElement;
   pauseDialog: HTMLDialogElement;
   resumeBtn: HTMLButtonElement;
+  shopWallet: HTMLElement;
+  skinShopList: HTMLElement;
+  realmList: HTMLElement;
+  infiniteLoopBtn: HTMLButtonElement;
   handToggleBtn: HTMLButtonElement;
-  dim1Btn: HTMLButtonElement;
-  dim2Btn: HTMLButtonElement;
   exportTelemetryBtn: HTMLButtonElement;
 }
 
@@ -55,7 +73,9 @@ export class RiftlineController {
   private readonly ctx: CanvasRenderingContext2D;
 
   private layout: LayoutMetrics;
-  private dimensionId: 1 | 2 = 1;
+  private levelNumber = 1;
+  private isBonusRift = false;
+  private pendingBonusAfterLevel: number | null = null;
   private level: LevelDefinition;
   private traveler: TravelerState;
   private phase: GamePhase = 'ready';
@@ -66,7 +86,7 @@ export class RiftlineController {
   private simTimeS = 0;
   private trailTick = 0;
 
-  // Juice, Micro-Rewards (D012) & Retry Guard (§7.4)
+  // Juice, Micro-Rewards (D012) & Retry/Monetization Guards (D013)
   private hitStopRemainingS = 0;
   private shakeRemainingS = 0;
   private deathTimestampMs = 0;
@@ -76,8 +96,16 @@ export class RiftlineController {
   private lastMilestoneTier: 0 | 1 | 2 | 3 = 0;
   private airborneTimeS = 0;
   private nearMissAwarded: Set<string> = new Set();
+  private sessionRetries = 0;
 
-  // Synchronized 120Hz pointer smoothing (sliding-window snake + upward whip velocity)
+  // Rewarded ad multiplier state (strictly gated on REWARDED_STATE_CHANGED === 'rewarded')
+  private multPhase = 0;
+  private multSlotIndex = 2;
+  private multLocked = false;
+  private rewardedClaimed = false;
+  private runBaseShardsForReward = 0;
+
+  // Synchronized 120Hz pointer smoothing
   private activePointerId: number | null = null;
   private rawPadTarget: { x: number; y: number } | null = null;
   private smoothedPadPos: { x: number; y: number } | null = null;
@@ -111,18 +139,22 @@ export class RiftlineController {
     if (!ctx) throw new Error('HTML5 2D Canvas context unavailable');
     this.ctx = ctx;
 
+    const save = bridge.getSave();
+    this.levelNumber = Math.max(1, save.currentLevel || 1);
+
     this.layout = computeLayout(
       window.innerWidth,
       window.innerHeight,
-      bridge.getSave().settings.leftHandPad,
+      save.settings.leftHandPad,
     );
     this.applyCanvasSize();
 
-    this.level = createLevel(this.dimensionId);
+    this.level = createLevel(this.levelNumber);
     this.traveler = this.createInitialTraveler();
 
     this.wireEvents();
     this.syncHudButtons();
+    this.renderShopAndRealms();
   }
 
   private get isPaused(): boolean {
@@ -147,13 +179,46 @@ export class RiftlineController {
     };
   }
 
+  private getCurrentLevelPbM(): number {
+    if (this.isBonusRift) return this.level.lengthM;
+    const save = this.bridge.getSave();
+    if (this.levelNumber <= TUNING.HANDCRAFTED_LEVEL_COUNT) {
+      return save.levelPb[this.levelNumber - 1] ?? 0;
+    }
+    return this.levelNumber === save.infiniteBestLevel ? save.infiniteCurrentPbM : 0;
+  }
+
+  private setCurrentLevelPbM(distM: number): void {
+    if (this.isBonusRift) return;
+    const clamped = Number(Math.max(0, Math.min(this.level.lengthM, distM)).toFixed(1));
+    this.bridge.updateSave((d) => {
+      if (this.levelNumber <= TUNING.HANDCRAFTED_LEVEL_COUNT) {
+        const idx = this.levelNumber - 1;
+        if (clamped > (d.levelPb[idx] ?? 0)) d.levelPb[idx] = clamped;
+      } else {
+        if (this.levelNumber > d.infiniteBestLevel) {
+          d.infiniteBestLevel = this.levelNumber;
+          d.infiniteCurrentPbM = clamped;
+        } else if (this.levelNumber === d.infiniteBestLevel && clamped > d.infiniteCurrentPbM) {
+          d.infiniteCurrentPbM = clamped;
+        }
+      }
+    }, true);
+  }
+
   getStateSnapshot() {
     return {
       phase: this.phase,
-      dimensionId: this.dimensionId,
+      levelNumber: this.levelNumber,
+      dimensionId: this.level.dimensionId,
+      isBonusRift: this.isBonusRift,
+      levelLengthM: this.level.lengthM,
       distanceM: Number((this.traveler.x / TUNING.UNITS_PER_METER).toFixed(2)),
       travelerX: this.traveler.x,
       travelerY: this.traveler.y,
+      shardsCollected: this.shardsCollected,
+      sessionRetries: this.sessionRetries,
+      equippedSkin: this.bridge.getSave().equippedSkin,
       paused: this.isPaused,
       layout: this.layout,
       canvasWidth: this.hud.canvas.width,
@@ -166,8 +231,7 @@ export class RiftlineController {
 
   /** Step 5 & 6 of 7-step boot: build initial world, render first playable frame, then start loop. */
   start(): void {
-    this.audio.setDimension(this.dimensionId);
-    this.loadDimension(this.dimensionId, null, true);
+    this.loadLevel(this.levelNumber, null, true, false);
     this.renderFrame();
     this.bridge.recordBootStep('6:first_playable_frame');
     this.rafId = requestAnimationFrame(this.loop);
@@ -186,13 +250,23 @@ export class RiftlineController {
     this.lastTimestampMs = null;
   }
 
-  private loadDimension(
-    dimId: 1 | 2,
-    retryLatencyMs: number | null,
+  /** Public QA/UI entry point to load any handcrafted (1..20), procedural (21+), or Bonus Rift level. */
+  loadLevel(
+    levelNum: number,
+    retryLatencyMs: number | null = null,
     stayReady = false,
+    bonusRift = false,
   ): void {
-    this.dimensionId = dimId;
-    this.level = createLevel(dimId);
+    this.levelNumber = Math.max(1, Math.floor(levelNum));
+    this.isBonusRift = bonusRift;
+    this.level = bonusRift ? createBonusRift(this.levelNumber) : createLevel(this.levelNumber);
+
+    if (!bonusRift) {
+      this.bridge.updateSave((d) => {
+        d.currentLevel = this.levelNumber;
+      }, false);
+    }
+
     this.traveler = this.createInitialTraveler();
     this.ribbon.reset();
     this.particles.reset();
@@ -206,6 +280,12 @@ export class RiftlineController {
     this.airborneTimeS = 0;
     this.nearMissAwarded.clear();
     this.newRecordThisRun = false;
+    this.multPhase = 0;
+    this.multSlotIndex = 2;
+    this.multLocked = false;
+    this.rewardedClaimed = false;
+    this.runBaseShardsForReward = 0;
+
     this.activePointerId = null;
     this.rawPadTarget = null;
     this.smoothedPadPos = null;
@@ -215,7 +295,7 @@ export class RiftlineController {
     this.phase = stayReady ? 'ready' : 'playing';
     this.resetAccumulator();
 
-    this.audio.setDimension(dimId);
+    this.audio.setDimension(this.level.dimensionId as DimensionId, undefined, bonusRift);
     this.audio.setProgress(0);
     this.audio.setMusicMode(stayReady ? 'ready' : 'playing');
     this.audio.setStrokeVelocity(0);
@@ -224,10 +304,13 @@ export class RiftlineController {
     this.hud.completeCard.hidden = true;
     this.syncHudLabels();
     this.syncHudButtons();
+    this.renderShopAndRealms();
 
     if (!stayReady) {
       this.telemetry.startRun(
-        dimId,
+        this.levelNumber,
+        this.level.dimensionId,
+        this.level.lengthM,
         this.layout.viewportW,
         this.layout.viewportH,
         this.layout.mode,
@@ -236,13 +319,19 @@ export class RiftlineController {
     }
   }
 
+  enterBonusRift(afterLevel = this.levelNumber): void {
+    this.loadLevel(afterLevel, null, false, true);
+  }
+
   private beginRunFromReady(): void {
     if (this.phase !== 'ready') return;
     this.phase = 'playing';
     this.audio.setMusicMode('playing');
     this.resetAccumulator();
     this.telemetry.startRun(
-      this.dimensionId,
+      this.levelNumber,
+      this.level.dimensionId,
+      this.level.lengthM,
       this.layout.viewportW,
       this.layout.viewportH,
       this.layout.mode,
@@ -290,7 +379,6 @@ export class RiftlineController {
       },
     });
 
-    // Audio unlock on pointerdown AND pointerup/click (C3.5)
     const unlockOnce = () => {
       this.audio.unlock();
     };
@@ -315,11 +403,14 @@ export class RiftlineController {
       this.syncHudButtons();
     });
 
+    this.hud.shopBtn.addEventListener('click', () => {
+      this.openPauseDialog();
+    });
+
     this.hud.pauseBtn.addEventListener('click', () => {
       this.openPauseDialog();
     });
 
-    // Native <dialog> close handling (reset returnValue per modern-web-guidance)
     this.hud.pauseDialog.addEventListener('close', () => {
       this.hud.pauseDialog.returnValue = '';
       this.userPaused = false;
@@ -340,27 +431,68 @@ export class RiftlineController {
       this.syncHudButtons();
     });
 
-    this.hud.dim1Btn.addEventListener('click', () => {
-      if (this.hud.pauseDialog.open) this.hud.pauseDialog.close('dim1');
-      this.loadDimension(1, null, true);
-    });
-
-    this.hud.dim2Btn.addEventListener('click', () => {
-      if (this.hud.pauseDialog.open) this.hud.pauseDialog.close('dim2');
-      this.loadDimension(2, null, true);
+    this.hud.infiniteLoopBtn.addEventListener('click', () => {
+      if (this.hud.pauseDialog.open) this.hud.pauseDialog.close('infinite');
+      const target = Math.max(21, this.bridge.getSave().infiniteBestLevel);
+      this.loadLevel(target, null, true, false);
     });
 
     this.hud.exportTelemetryBtn.addEventListener('click', () => {
       this.telemetry.downloadJson();
     });
 
+    this.hud.claimMultBtn.addEventListener('click', () => {
+      if (this.phase !== 'complete' || this.multLocked || this.rewardedClaimed) return;
+      const mult = TUNING.REWARDED_MULTIPLIERS[this.multSlotIndex] ?? 2;
+      this.multLocked = true;
+      this.hud.claimMultBtn.disabled = true;
+      this.hud.claimMultBtn.textContent = 'Opening Rewarded Ad…';
+
+      const started = this.bridge.requestRewarded(
+        'portal_multiplier',
+        () => {
+          // Strictly gated on REWARDED_STATE_CHANGED === 'rewarded'
+          this.rewardedClaimed = true;
+          const bonus = this.runBaseShardsForReward * Math.max(1, mult - 1);
+          this.bridge.updateSave((d) => {
+            d.totalShards += bonus;
+          }, true);
+          const totalEarned = this.runBaseShardsForReward * mult;
+          this.hud.completeStars.textContent = `${this.hud.completeStars.textContent.split('·')[0].trim()} · ×${mult} CLAIMED! +${totalEarned} Shards`;
+          this.hud.claimMultBtn.textContent = `×${mult} Multiplier Claimed!`;
+          this.syncHudLabels();
+          this.renderShopAndRealms();
+        },
+        (rewarded) => {
+          if (!rewarded) {
+            this.multLocked = false;
+            this.hud.claimMultBtn.disabled = false;
+            this.hud.claimMultBtn.textContent = `Watch Ad · Claim ×${TUNING.REWARDED_MULTIPLIERS[this.multSlotIndex]} Shards`;
+          }
+        },
+      );
+
+      if (!started) {
+        this.multLocked = false;
+        this.hud.claimMultBtn.disabled = false;
+      }
+    });
+
     this.hud.completeNextBtn.addEventListener('click', () => {
-      const nextDim: 1 | 2 = this.dimensionId === 1 ? 2 : 1;
-      this.loadDimension(nextDim, null, false);
+      const goBonus = this.pendingBonusAfterLevel !== null;
+      const nextNum = goBonus ? this.pendingBonusAfterLevel! : this.levelNumber + 1;
+      this.pendingBonusAfterLevel = null;
+      // Natural portal transition -> delegate interstitial timing to Playgama Bridge
+      this.bridge.requestInterstitial(() => {
+        this.loadLevel(nextNum, null, false, goBonus);
+      });
     });
 
     this.hud.completeReplayBtn.addEventListener('click', () => {
-      this.loadDimension(this.dimensionId, null, false);
+      this.pendingBonusAfterLevel = null;
+      this.bridge.requestInterstitial(() => {
+        this.loadLevel(this.levelNumber, null, false, this.isBonusRift);
+      });
     });
 
     window.addEventListener('keydown', (e) => {
@@ -388,7 +520,95 @@ export class RiftlineController {
       this.audio.setStrokeVelocity(0);
     }
     this.syncHudButtons();
+    this.renderShopAndRealms();
     this.hud.pauseDialog.showModal();
+  }
+
+  private renderShopAndRealms(): void {
+    const save = this.bridge.getSave();
+    this.hud.shopWallet.textContent = `◆ ${save.totalShards}`;
+
+    this.hud.skinShopList.innerHTML = '';
+    for (const skin of SKINS) {
+      const unlocked = save.unlockedSkins.includes(skin.id);
+      const equipped = save.equippedSkin === skin.id;
+      const canBuy = !unlocked && save.totalShards >= skin.cost;
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'skin-card';
+      btn.dataset.equipped = String(equipped);
+      btn.disabled = !unlocked && !canBuy;
+
+      const left = document.createElement('span');
+      left.textContent = `${skin.name} · ${skin.tagline}`;
+
+      const right = document.createElement('span');
+      right.className = 'skin-card-meta';
+      right.textContent = equipped
+        ? 'EQUIPPED'
+        : unlocked
+          ? 'EQUIP'
+          : `◆ ${skin.cost}`;
+
+      btn.append(left, right);
+      btn.addEventListener('click', () => {
+        this.handleSkinAction(skin.id);
+      });
+      this.hud.skinShopList.appendChild(btn);
+    }
+
+    this.hud.realmList.innerHTML = '';
+    for (const realm of REALMS) {
+      const stars = save.levelStars[realm.levelId - 1] ?? 0;
+      const isUnlocked = realm.levelId <= save.highestUnlockedLevel;
+      const isActive = !this.isBonusRift && this.levelNumber === realm.levelId;
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'realm-btn';
+      btn.dataset.active = String(isActive);
+      btn.dataset.locked = String(!isUnlocked);
+      btn.title = `L${realm.levelId} · ${realm.name} (D${realm.dimensionId})`;
+
+      const lbl = document.createElement('span');
+      lbl.textContent = `L${realm.levelId} · D${realm.dimensionId}`;
+
+      const st = document.createElement('span');
+      st.className = 'realm-stars';
+      st.textContent = stars > 0 ? '★'.repeat(stars) + '☆'.repeat(3 - stars) : isUnlocked ? 'OPEN' : 'PREVIEW';
+
+      btn.append(lbl, st);
+      btn.addEventListener('click', () => {
+        if (this.hud.pauseDialog.open) this.hud.pauseDialog.close('realm');
+        this.loadLevel(realm.levelId, null, true, false);
+      });
+      this.hud.realmList.appendChild(btn);
+    }
+
+    this.hud.infiniteLoopBtn.textContent = `Infinite Astral Loop (Best: L${save.infiniteBestLevel} · Clears: ${save.infiniteClears})`;
+  }
+
+  private handleSkinAction(skinId: SkinId): void {
+    const spec = getSkinSpec(skinId);
+    const save = this.bridge.getSave();
+    const unlocked = save.unlockedSkins.includes(skinId);
+
+    if (unlocked) {
+      this.bridge.updateSave((d) => {
+        d.equippedSkin = skinId;
+      }, true);
+    } else if (save.totalShards >= spec.cost) {
+      this.bridge.updateSave((d) => {
+        d.totalShards -= spec.cost;
+        if (!d.unlockedSkins.includes(skinId)) d.unlockedSkins.push(skinId);
+        d.equippedSkin = skinId;
+      }, true);
+      this.audio.triggerShard();
+    }
+    this.syncHudLabels();
+    this.renderShopAndRealms();
+    this.renderFrame();
   }
 
   private onPointerDown = (e: PointerEvent): void => {
@@ -404,10 +624,18 @@ export class RiftlineController {
       if (!this.deathPointerStillDown && nowMs - this.deathTimestampMs >= TUNING.RETRY_ARM_DELAY_MS) {
         if (pointInRect(x, y, this.layout.padSlot)) {
           const t0 = performance.now();
-          // Smoothly duck the 1.0s stereo crash echo tail over 80ms (Source 09 §2.4)
           this.audio.duckCrashEcho();
-          this.loadDimension(this.dimensionId, 0, false);
-          this.telemetry.setCurrentRetryLatency(Math.round(performance.now() - t0));
+          this.sessionRetries++;
+          const launchRetry = () => {
+            this.loadLevel(this.levelNumber, 0, false, this.isBonusRift);
+            this.telemetry.setCurrentRetryLatency(Math.round(performance.now() - t0));
+          };
+          // Interstitials NEVER fire on first 3 retries (D013)
+          if (this.sessionRetries > TUNING.INTERSTITIAL_MIN_RETRIES) {
+            this.bridge.requestInterstitial(launchRetry);
+          } else {
+            launchRetry();
+          }
           return;
         }
       }
@@ -525,7 +753,6 @@ export class RiftlineController {
       this.shakeRemainingS = Math.max(0, this.shakeRemainingS - frameDt);
     }
 
-    // Age pad ink samples
     for (let i = this.padInk.length - 1; i >= 0; i--) {
       this.padInk[i].age += frameDt;
       if (this.padInk[i].age >= 0.55) this.padInk.splice(i, 1);
@@ -539,10 +766,9 @@ export class RiftlineController {
       }
       this.particles.update(frameDt);
     } else if (this.phase === 'dying') {
-      // Real 55ms impact hit-stop freeze BEFORE shattering the ring & showing fail card!
       this.hitStopRemainingS -= frameDt;
       if (this.hitStopRemainingS <= 0) {
-        const palette = getDimensionPalette(this.dimensionId);
+        const palette = getDimensionPalette(this.levelNumber, this.isBonusRift);
         this.particles.spawnCrashShatter(
           this.traveler.x,
           this.traveler.y,
@@ -563,7 +789,19 @@ export class RiftlineController {
         this.level.portal.warpProgress + frameDt / TUNING.PORTAL_WARP_DURATION_S,
       );
       if (this.level.portal.warpProgress >= 1) {
-        this.finishDimensionComplete(timestampMs);
+        this.finishLevelComplete(timestampMs);
+      }
+    } else if (this.phase === 'complete') {
+      this.simTimeS += frameDt;
+      this.particles.update(frameDt);
+      if (!this.multLocked && !this.hud.rewardedPanel.hidden) {
+        this.multPhase += frameDt * 3.4;
+        const norm = 0.5 + 0.5 * Math.sin(this.multPhase);
+        const slot = Math.min(4, Math.max(0, Math.floor(norm * 5)));
+        this.multSlotIndex = slot;
+        this.hud.multNeedle.style.left = `${slot * 20}%`;
+        const mult = TUNING.REWARDED_MULTIPLIERS[slot] ?? 2;
+        this.hud.claimMultBtn.textContent = `Watch Ad · Claim ×${mult} Shards`;
       }
     } else {
       this.simTimeS += frameDt;
@@ -576,9 +814,8 @@ export class RiftlineController {
 
   private fixedUpdate(dt: number, nowMs: number): void {
     this.simTimeS += dt;
-    const palette = getDimensionPalette(this.dimensionId);
+    const palette = getDimensionPalette(this.levelNumber, this.isBonusRift);
 
-    // Update telegraph & visibility timestamps for H3′
     const cameraX = this.traveler.x - TUNING.TRAVELER_VIEWPORT_X;
     const rightEdge = cameraX + TUNING.WORLD_WIDTH;
     const leadDist = TUNING.BASE_VX * TUNING.TELEGRAPH_LEAD_S;
@@ -599,10 +836,8 @@ export class RiftlineController {
 
     this.ribbon.update(dt, this.traveler);
 
-    // Synchronized 120Hz sliding-window snake ribbon sampling (D012)
-    // Tail smoothly reels in as you draw continuously; fresh pointerdown starts a new catch stroke!
     if (this.activePointerId !== null && this.rawPadTarget && this.smoothedPadPos) {
-      const smooth = 0.42; // ~4ms micro-smoothing: crisp response, zero jagged kinks
+      const smooth = 0.42;
       this.smoothedPadPos.x += (this.rawPadTarget.x - this.smoothedPadPos.x) * smooth;
       this.smoothedPadPos.y += (this.rawPadTarget.y - this.smoothedPadPos.y) * smooth;
       const mapped = mapPadPointerToWorld(
@@ -633,16 +868,16 @@ export class RiftlineController {
     }
 
     const distM = Math.max(0, this.traveler.x / TUNING.UNITS_PER_METER);
-    const progress01 = Math.max(0, Math.min(1, distM / TUNING.LEVEL_LENGTH_M));
+    const progress01 = Math.max(0, Math.min(1, distM / this.level.lengthM));
     this.audio.setProgress(progress01);
 
-    // D012 Supersonic Progress Milestones (25% / 50% / 75% glowing chimes & crisp popups)
     const nextTier: 0 | 1 | 2 | 3 =
       progress01 >= 0.75 ? 3 : progress01 >= 0.5 ? 2 : progress01 >= 0.25 ? 1 : 0;
     if (nextTier > this.lastMilestoneTier && nextTier !== 0) {
       this.lastMilestoneTier = nextTier;
       this.audio.triggerMilestone(nextTier);
-      const pctLabel = nextTier === 1 ? '25% · 150m' : nextTier === 2 ? '50% · 300m' : '75% · 450m';
+      const pct = nextTier * 25;
+      const mMark = Math.round(this.level.lengthM * (pct / 100));
       this.particles.spawnShockRing(
         this.traveler.x,
         this.traveler.y,
@@ -651,10 +886,17 @@ export class RiftlineController {
         '#FFFFFF',
         2.2,
       );
-      this.particles.spawnFloatingText(this.traveler.x, this.traveler.y - 26, pctLabel, '#FFFFFF');
+      this.particles.spawnFloatingText(
+        this.traveler.x,
+        this.traveler.y - 26,
+        `${pct}% · ${mMark}m`,
+        '#FFFFFF',
+      );
     }
 
-    const inOnboarding = this.dimensionId === 1 && distM < TUNING.ONBOARDING_SAFE_M;
+    const inSafeCushion =
+      this.isBonusRift ||
+      (this.levelNumber === 1 && distM < TUNING.ONBOARDING_SAFE_M);
 
     const result = stepPhysics(
       this.traveler,
@@ -665,12 +907,12 @@ export class RiftlineController {
       dt,
       {
         cruiseControl: true,
-        checkBoundaries: !inOnboarding,
+        checkBoundaries: !inSafeCushion,
         simTimeS: this.simTimeS,
       },
     );
 
-    if (inOnboarding) {
+    if (inSafeCushion) {
       if (this.traveler.y > TUNING.PLAYFIELD_FLOOR_Y - 12) {
         this.traveler.y = TUNING.PLAYFIELD_FLOOR_Y - 12;
         this.traveler.vy = -Math.abs(this.traveler.vy) * 0.45 - 120;
@@ -680,7 +922,6 @@ export class RiftlineController {
       }
     }
 
-    // Record smooth traveler light trail every 3 substeps (40 Hz)
     this.trailTick++;
     if (this.trailTick % 3 === 0) {
       this.particles.pushTrail(this.traveler.x, this.traveler.y);
@@ -706,7 +947,6 @@ export class RiftlineController {
         if (result.contact.bounced && intensity > 0.35) {
           this.particles.triggerBoost(0.45);
         }
-        // D012 Air-Catch micro-reward when catching a tossed orb cleanly out of mid-air!
         if (wasLongAirborne && result.contact.bounced && result.contact.ny < -0.35) {
           this.particles.spawnShockRing(
             result.contact.x,
@@ -728,7 +968,6 @@ export class RiftlineController {
       this.airborneTimeS += dt;
     }
 
-    // D012 Near-Miss micro-reward when grazing within 26u of a passed hazard without colliding
     if (!result.hitHazard && !result.enteredPortal) {
       for (let i = 0; i < this.level.hazards.length; i++) {
         const h = this.level.hazards[i];
@@ -785,9 +1024,8 @@ export class RiftlineController {
   ): void {
     const distanceM = Math.max(
       0,
-      Math.min(TUNING.LEVEL_LENGTH_M, this.traveler.x / TUNING.UNITS_PER_METER),
+      Math.min(this.level.lengthM, this.traveler.x / TUNING.UNITS_PER_METER),
     );
-    // Enter 55ms real hit-stop ('dying') before exploding into fragments & revealing fail card
     this.phase = 'dying';
     this.hitStopRemainingS = TUNING.HIT_STOP_MS / 1000;
     this.shakeRemainingS = TUNING.CAMERA_SHAKE_DECAY_S;
@@ -803,13 +1041,10 @@ export class RiftlineController {
     this.audio.setMusicMode('dead');
     this.audio.triggerCrash();
 
-    const key = String(this.dimensionId) as '1' | '2';
-    const prevPb = this.bridge.getSave().pb[key];
+    const prevPb = this.getCurrentLevelPbM();
     this.newRecordThisRun = distanceM > prevPb + 0.5;
     if (this.newRecordThisRun) {
-      this.bridge.updateSave((d) => {
-        d.pb[key] = Number(distanceM.toFixed(1));
-      }, true);
+      this.setCurrentLevelPbM(distanceM);
     }
 
     this.telemetry.finishRun({
@@ -822,13 +1057,14 @@ export class RiftlineController {
       nowMs,
     });
 
-    this.hud.failTitle.innerHTML = `<span class="arcade-title-sub">DIMENSION ${this.dimensionId === 1 ? 'I' : 'II'}</span><span class="arcade-title-main">RIFT SEVERED!</span>`;
+    const palette = getDimensionPalette(this.levelNumber, this.isBonusRift);
+    this.hud.failTitle.innerHTML = `<span class="arcade-title-sub">LEVEL ${this.levelNumber} · ${palette.name.toUpperCase()}</span><span class="arcade-title-main">RIFT SEVERED!</span>`;
     this.hud.failDistance.textContent = `${Math.floor(distanceM)}m`;
     this.hud.failNewRecord.hidden = !this.newRecordThisRun;
-    const bestM = this.bridge.getSave().pb[key];
-    this.hud.failPb.textContent = `BEST ${Math.floor(bestM)}m`;
-    const runPct = Math.max(0, Math.min(100, (distanceM / TUNING.LEVEL_LENGTH_M) * 100));
-    const pbPct = Math.max(0, Math.min(100, (bestM / TUNING.LEVEL_LENGTH_M) * 100));
+    const bestM = this.getCurrentLevelPbM();
+    this.hud.failPb.textContent = `BEST ${Math.floor(bestM)}m / ${this.level.lengthM}m`;
+    const runPct = Math.max(0, Math.min(100, (distanceM / this.level.lengthM) * 100));
+    const pbPct = Math.max(0, Math.min(100, (bestM / this.level.lengthM) * 100));
     this.hud.failJourneyFill.style.width = `${runPct.toFixed(1)}%`;
     this.hud.failJourneyCrown.style.left = `${pbPct.toFixed(1)}%`;
 
@@ -842,22 +1078,39 @@ export class RiftlineController {
     }
   }
 
-  private finishDimensionComplete(nowMs: number): void {
+  private finishLevelComplete(nowMs: number): void {
     this.phase = 'complete';
-    const key = String(this.dimensionId) as '1' | '2';
     const total = Math.max(1, this.level.shards.length);
     const ratio = this.shardsCollected / total;
     const stars = ratio >= 0.7 ? 3 : ratio >= 0.35 ? 2 : 1;
 
+    const baseAward = Math.max(2, this.shardsCollected);
+    this.runBaseShardsForReward = baseAward;
+
     this.bridge.updateSave((d) => {
-      d.pb[key] = TUNING.LEVEL_LENGTH_M;
-      if (stars > d.bestStars[key]) d.bestStars[key] = stars;
-      if (this.dimensionId === 1) d.unlockedDimension = 2;
+      d.totalShards += baseAward;
+      if (!this.isBonusRift) {
+        if (this.levelNumber <= TUNING.HANDCRAFTED_LEVEL_COUNT) {
+          const idx = this.levelNumber - 1;
+          d.levelPb[idx] = this.level.lengthM;
+          if (stars > (d.levelStars[idx] ?? 0)) d.levelStars[idx] = stars;
+        } else {
+          d.infiniteClears += 1;
+          if (this.levelNumber >= d.infiniteBestLevel) {
+            d.infiniteBestLevel = this.levelNumber + 1;
+            d.infiniteCurrentPbM = 0;
+          }
+        }
+        if (this.levelNumber + 1 > d.highestUnlockedLevel) {
+          d.highestUnlockedLevel = this.levelNumber + 1;
+        }
+        d.currentLevel = this.levelNumber + 1;
+      }
     }, true);
 
     this.telemetry.finishRun({
       completed: true,
-      distanceM: TUNING.LEVEL_LENGTH_M,
+      distanceM: this.level.lengthM,
       shardsCollected: this.shardsCollected,
       hitHazard: null,
       boundaryDeath: null,
@@ -865,20 +1118,48 @@ export class RiftlineController {
       nowMs,
     });
 
-    const palette = getDimensionPalette(this.dimensionId);
-    this.hud.completeTitle.textContent = `${palette.name.toUpperCase()} TRAVERSED!`;
-    this.hud.completeStars.textContent = `${'★'.repeat(stars)}${'☆'.repeat(3 - stars)}  ·  ${this.shardsCollected}/${this.level.shards.length} Shards`;
-    this.hud.completeUnlockBanner.textContent =
-      this.dimensionId === 1 ? 'NEW DIMENSION UNLOCKED!' : 'ALL SLICE DIMENSIONS MASTERED!';
-    this.hud.completeNextBtn.textContent =
-      this.dimensionId === 1 ? 'Enter Dimension II: Velvet Prism' : 'Return to Dimension I';
+    const palette = getDimensionPalette(this.levelNumber, this.isBonusRift);
+    const nextLevelNum = this.levelNumber + 1;
+    const triggerBonusNext =
+      !this.isBonusRift && this.levelNumber % TUNING.BONUS_RIFT_INTERVAL === 0;
+    this.pendingBonusAfterLevel = triggerBonusNext ? this.levelNumber : null;
+
+    this.hud.completeTitle.textContent = this.isBonusRift
+      ? 'BONUS RIFT CLEARED!'
+      : `${palette.name.toUpperCase()} TRAVERSED!`;
+    this.hud.completeStars.textContent = `${'★'.repeat(stars)}${'☆'.repeat(3 - stars)}  ·  +${baseAward} Shards (${this.shardsCollected}/${this.level.shards.length})`;
+
+    if (this.isBonusRift) {
+      const nextPalette = getDimensionPalette(nextLevelNum, false);
+      this.hud.completeUnlockBanner.textContent = `NEXT: LEVEL ${nextLevelNum} · ${nextPalette.name.toUpperCase()}!`;
+      this.hud.completeNextBtn.textContent = `Enter Level ${nextLevelNum}: ${nextPalette.name}`;
+    } else if (this.levelNumber === TUNING.HANDCRAFTED_LEVEL_COUNT) {
+      this.hud.completeUnlockBanner.textContent = 'NEW REALM UNLOCKED! · INFINITE ASTRAL LOOP!';
+      this.hud.completeNextBtn.textContent = triggerBonusNext
+        ? 'Enter Bonus Rift (Zero-Death Shards!)'
+        : `Enter Infinite Loop · Level ${nextLevelNum}`;
+    } else {
+      const nextPalette = getDimensionPalette(nextLevelNum, false);
+      this.hud.completeUnlockBanner.textContent = `NEW REALM UNLOCKED! · ${nextPalette.name.toUpperCase()}`;
+      this.hud.completeNextBtn.textContent = triggerBonusNext
+        ? 'Enter Bonus Rift (Zero-Death Shards!)'
+        : `Enter Level ${nextLevelNum}: ${nextPalette.name}`;
+    }
+
+    // Opt-in Rewarded Ad Multiplier UI (only shown when Playgama Rewarded is supported)
+    const showRewarded = this.bridge.isRewardedSupported;
+    this.hud.rewardedPanel.hidden = !showRewarded;
+    this.hud.claimMultBtn.disabled = false;
     this.hud.completeCard.hidden = false;
+
     this.particles.spawnConfetti(
       this.layout.playfield.x + this.layout.playfield.w * 0.5,
       this.layout.playfield.y + this.layout.playfield.h * 0.42,
       54,
     );
+    this.syncHudLabels();
     this.syncHudButtons();
+    this.renderShopAndRealms();
   }
 
   private renderFrame(): void {
@@ -897,14 +1178,19 @@ export class RiftlineController {
     const shakeX = shakeMag * Math.sin(this.simTimeS * 95);
     const shakeY = shakeMag * Math.cos(this.simTimeS * 115);
 
-    const key = String(this.dimensionId) as '1' | '2';
     const retryArmed =
       this.phase === 'dead' &&
       !this.deathPointerStillDown &&
       performance.now() - this.deathTimestampMs >= TUNING.RETRY_ARM_DELAY_MS;
 
+    const realm = getDimensionPalette(this.levelNumber, this.isBonusRift);
     this.renderer.render(this.ctx, this.layout, {
-      dimensionId: this.dimensionId,
+      levelNumber: this.levelNumber,
+      dimensionId: this.level.dimensionId,
+      isBonusRift: this.isBonusRift,
+      levelLengthM: this.level.lengthM,
+      equippedSkin: this.bridge.getSave().equippedSkin,
+      realm,
       phase: this.phase,
       simTimeS: this.simTimeS,
       alpha,
@@ -918,10 +1204,10 @@ export class RiftlineController {
       portal: this.level.portal,
       particles: this.particles,
       padInk: this.padInk,
-      pbDistanceM: this.bridge.getSave().pb[key],
+      pbDistanceM: this.getCurrentLevelPbM(),
       currentDistanceM: Math.max(
         0,
-        Math.min(TUNING.LEVEL_LENGTH_M, interpX / TUNING.UNITS_PER_METER),
+        Math.min(this.level.lengthM, interpX / TUNING.UNITS_PER_METER),
       ),
       shardsCollected: this.shardsCollected,
       totalShards: this.level.shards.length,
@@ -933,22 +1219,17 @@ export class RiftlineController {
   }
 
   private syncHudLabels(): void {
-    const palette = getDimensionPalette(this.dimensionId);
-    this.hud.dimBadge.textContent = `D${palette.id} · ${palette.name}`;
-    this.hud.shardCount.textContent = `◆ ${this.shardsCollected}/${this.level.shards.length}`;
+    const palette = getDimensionPalette(this.levelNumber, this.isBonusRift);
+    this.hud.dimBadge.textContent = this.isBonusRift
+      ? `Bonus Rift · ${palette.name}`
+      : `L${this.levelNumber} · ${palette.name}`;
+    this.hud.shardCount.textContent = `◆ ${this.bridge.getSave().totalShards} (+${this.shardsCollected})`;
   }
 
   private syncHudButtons(): void {
     const muted = !this.bridge.isAudioEnabled;
     this.hud.muteBtn.textContent = muted ? 'Sound: Off' : 'Sound: On';
     this.hud.muteBtn.setAttribute('aria-pressed', String(muted));
-
-    this.hud.handToggleBtn.textContent = 'Pad Layout: Full-Width Bottom';
-    this.hud.handToggleBtn.disabled = true;
-
-    const unlocked = this.bridge.getSave().unlockedDimension;
-    this.hud.dim2Btn.textContent =
-      unlocked >= 2 ? 'Dimension II · Velvet Prism' : 'Dimension II · Velvet Prism (Preview)';
     this.hud.exportTelemetryBtn.hidden = !this.telemetry.enabled;
   }
 }

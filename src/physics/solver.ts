@@ -244,12 +244,55 @@ export function circleIntersectsHazard(
         h.angle,
       );
 
-    case 'orb': {
+    case 'orb':
+    case 'comet': {
       const orbR = h.width * TUNING.ORB_RADIUS_RATIO;
       const dx = cx - h.x;
       const dy = cy - h.y;
       const sumR = effR + orbR;
       return dx * dx + dy * dy < sumR * sumR;
+    }
+
+    case 'pulse_ring': {
+      const ringR = h.liveRadius ?? h.width * 0.5;
+      const dx = cx - h.x;
+      const dy = cy - h.y;
+      const sumR = effR + ringR;
+      return dx * dx + dy * dy < sumR * sumR;
+    }
+
+    case 'stalactite': {
+      const topDir = h.anchorTop === false ? -1 : 1; // +1 hangs down from y, -1 rises up from y
+      const baseH = h.height * 0.54;
+      const tipH = h.height * 0.46;
+      const baseCenterY = h.y + topDir * (baseH * 0.5);
+      const tipCenterY = h.y + topDir * (baseH + tipH * 0.5);
+      return (
+        pointInLocalBox(cx, cy, effR, h.x, baseCenterY, h.width * 0.5, baseH * 0.5) ||
+        pointInLocalBox(
+          cx,
+          cy,
+          effR,
+          h.x,
+          tipCenterY,
+          h.width * 0.5 * TUNING.STALACTITE_TIP_WIDTH_RATIO,
+          tipH * 0.5,
+        )
+      );
+    }
+
+    case 'pendulum': {
+      const dir = h.anchorTop === false ? -1 : 1;
+      const bx = h.x + Math.sin(h.angle) * h.height;
+      const by = h.y + dir * Math.cos(h.angle) * h.height;
+      const bobR = h.width * 0.5;
+      const dx = cx - bx;
+      const dy = cy - by;
+      const sumR = effR + bobR;
+      if (dx * dx + dy * dy < sumR * sumR) return true;
+      const rodDistSq = distPointToSegmentSq(cx, cy, h.x, h.y, bx, by).distSq;
+      const rodR = effR + TUNING.PENDULUM_ROD_HALF_WIDTH_U;
+      return rodDistSq < rodR * rodR;
     }
 
     case 'l_shard': {
@@ -354,7 +397,7 @@ export function stepPhysics(
   traveler.prevY = traveler.y;
   traveler.prevAngle = traveler.angle;
 
-  // 1. Update hazards (drift & rotation)
+  // 1. Update hazards (drift, oscillation, rotation, pendulum swing, pulse breathing)
   for (let i = 0; i < hazards.length; i++) {
     const h = hazards[i];
     h.x += h.vx * dt;
@@ -363,7 +406,15 @@ export function stepPhysics(
     } else {
       h.y += h.vy * dt;
     }
-    h.angle += h.angularSpeed * dt;
+    if (h.kind === 'pendulum') {
+      h.angle = (h.baseAngle ?? 0) + Math.sin(simTimeS * h.oscFreq + h.oscPhase) * (h.swingAmp ?? 0);
+    } else {
+      h.angle += h.angularSpeed * dt;
+    }
+    if (h.kind === 'pulse_ring') {
+      const baseR = h.width * 0.5;
+      h.liveRadius = baseR * (1 + (h.pulseAmp ?? 0) * Math.sin(simTimeS * h.oscFreq + h.oscPhase));
+    }
   }
 
   // 2. Apply gravity, optional portal magnetic pull, and gentle horizontal cruise regulation
@@ -697,7 +748,11 @@ export function stepPhysics(
   if (!enteredPortal) {
     for (let i = 0; i < hazards.length; i++) {
       const h = hazards[i];
-      const reach = Math.max(h.width, h.height) * 0.75 + TUNING.TRAVELER_RADIUS + 40;
+      const maxSpan =
+        h.kind === 'pulse_ring'
+          ? h.width * (1 + (h.pulseAmp ?? 0))
+          : Math.max(h.width, h.height);
+      const reach = maxSpan + TUNING.TRAVELER_RADIUS + 48;
       if (Math.abs(h.x - traveler.x) > reach) {
         continue;
       }
