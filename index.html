@@ -4,8 +4,8 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Surf The Glow — Dimensional Journey</title>
-    <script type="module" crossorigin src="./assets/index-DUtI0_Cd.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-Brrkrj_C.css">
+    <script type="module" crossorigin src="./assets/index-Bu4k_9ox.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-DNuyRvtC.css">
   </head>
   <body>
     <!-- Step 1: Immediate splash painted before Bridge initialization -->
@@ -50,6 +50,7 @@
           </button>
         </div>
         <div class="hud-group hud-group--right">
+          <span id="hud-wisps" class="hud-wisp-badge" hidden>✦ 0/2</span>
           <span id="hud-shards" class="hud-pill hud-pill--shards">◆ 0</span>
         </div>
       </header>
@@ -118,6 +119,10 @@
         <p id="complete-stars" class="complete-stars">★★★</p>
         <p id="complete-shards" class="complete-shards">◆ +0</p>
         <p id="complete-wisps" class="complete-wisps" hidden></p>
+        <div id="complete-next-skin" class="next-skin-bar" hidden>
+          <div id="complete-next-skin-fill" class="next-skin-fill"></div>
+          <span id="complete-next-skin-label" class="next-skin-label"></span>
+        </div>
 
         <!-- Opt-in Rewarded Ad Multiplier Gauge (x2 - x5, strictly gated on REWARDED_STATE_CHANGED === 'rewarded') -->
         <div id="rewarded-panel" class="rewarded-panel" hidden>
