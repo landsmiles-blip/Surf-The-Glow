@@ -2,6 +2,7 @@ import { TUNING } from '../tuning.ts';
 import { distPointToSegmentSq } from './ribbon.ts';
 import type {
   ContactEvent,
+  CrystalLantern,
   Hazard,
   PortalState,
   ResonanceShard,
@@ -366,12 +367,14 @@ export function circleIntersectsHazard(
 export interface StepOptions {
   /** Maintain cruising BASE_VX during gameplay (disable in pure drop/rest physics unit tests) */
   cruiseControl?: boolean;
-  /** Apply 2.5s fair launch ramp (155 -> 235 u/s) from simTimeS = 0 (D016) */
+  /** Apply launch speed ramp from simTimeS = 0 */
   useLaunchRamp?: boolean;
-  /** Enforce floor death boundary (open-sky soft ceiling allows soaring up to -220u) */
+  /** Enforce floor death boundary (open-sky allows soaring up to -1200u) */
   checkBoundaries?: boolean;
   /** Current simulation time in seconds */
   simTimeS?: number;
+  /** Optional Crystal Lanterns placed in sky pockets for companion rescue (D017) */
+  lanterns?: readonly CrystalLantern[];
 }
 
 /**
@@ -451,17 +454,6 @@ export function stepPhysics(
     traveler.vx += vxErr * TUNING.VX_CRUISE_STIFFNESS * dt;
     if (traveler.vx < TUNING.MIN_VX) traveler.vx = TUNING.MIN_VX;
     else if (traveler.vx > TUNING.MAX_VX) traveler.vx = TUNING.MAX_VX;
-  }
-
-  if (portal && !portal.entered) {
-    const pdx = portal.x - traveler.x;
-    const pdy = portal.y - traveler.y;
-    const pDist = Math.hypot(pdx, pdy);
-    if (pDist < portal.pullRadius && pDist > 1e-3) {
-      const pull = (1 - pDist / portal.pullRadius) * 1400;
-      traveler.vx += (pdx / pDist) * pull * dt;
-      traveler.vy += (pdy / pDist) * pull * dt;
-    }
   }
 
   // Velocity clamp |v| <= MAX_SPEED (1400 u/s)
@@ -763,7 +755,7 @@ export function stepPhysics(
     traveler.omega *= Math.pow(0.92, dt * 60);
   }
 
-  // Open-sky soft altitude cap (-220u): prevent escaping bounds without lethal ceiling death
+  // Open-sky stratosphere soft altitude cap (-1200u): prevent escaping bounds without lethal ceiling death
   if (traveler.y < TUNING.OPEN_SKY_MAX_Y) {
     traveler.y = TUNING.OPEN_SKY_MAX_Y;
     if (traveler.vy < 0) traveler.vy = 0;
@@ -777,32 +769,47 @@ export function stepPhysics(
     if (traveler.squash < 1e-4) traveler.squash = 0;
   }
 
-  // 4. Collect Resonance Shards
+  // 4. Collect Resonance Shards with 54u Magnetic Halo Radius (D017)
   const collectedShards: ResonanceShard[] = [];
+  const magnetR = TUNING.SHARD_MAGNET_RADIUS_U;
+  const magnetRSq = magnetR * magnetR;
   for (let i = 0; i < shards.length; i++) {
     const s = shards[i];
     if (s.collected) continue;
     const dx = traveler.x - s.x;
     const dy = traveler.y - s.y;
-    const hitR = TUNING.TRAVELER_RADIUS + s.radius;
-    if (dx * dx + dy * dy <= hitR * hitR) {
+    if (dx * dx + dy * dy <= magnetRSq) {
       s.collected = true;
       collectedShards.push(s);
     }
   }
 
-  // 5. Portal Entry check
-  let enteredPortal = false;
-  if (portal && !portal.entered) {
-    const inX = Math.abs(traveler.x - portal.x) <= TUNING.TRAVELER_RADIUS + 26;
-    const inY = Math.abs(traveler.y - portal.y) <= portal.height * 0.5 + TUNING.TRAVELER_RADIUS;
-    if (inX && inY) {
-      portal.entered = true;
-      enteredPortal = true;
+  // 4b. Rescue optional Crystal Lanterns -> Firefly Wisps (D017)
+  const rescuedLanterns: CrystalLantern[] = [];
+  const lanterns = opts.lanterns;
+  if (lanterns && lanterns.length > 0) {
+    const lanternR = TUNING.LANTERN_PICKUP_RADIUS_U;
+    const lanternRSq = lanternR * lanternR;
+    for (let i = 0; i < lanterns.length; i++) {
+      const l = lanterns[i];
+      if (l.rescued) continue;
+      const dx = traveler.x - l.x;
+      const dy = traveler.y - l.y;
+      if (dx * dx + dy * dy <= lanternRSq) {
+        l.rescued = true;
+        rescuedLanterns.push(l);
+      }
     }
   }
 
-  // 6. Hazard & boundary checks (skipped once portal is entered)
+  // 5. Unmissable Full-Height Dimensional Light Curtain Entry (D017: 0% portal-miss at any Y)
+  let enteredPortal = false;
+  if (portal && !portal.entered && traveler.x >= portal.x) {
+    portal.entered = true;
+    enteredPortal = true;
+  }
+
+  // 6. Hazard & boundary checks (skipped once Light Curtain is crossed)
   let hitHazard: Hazard | null = null;
   let boundaryDeath: 'ceiling' | 'floor' | null = null;
 
@@ -824,7 +831,7 @@ export function stepPhysics(
     }
 
     if (!hitHazard && checkBoundaries) {
-      // Open-sky D016 removes ceiling death; only falling below floor is lethal
+      // Open-sky D016/D017 removes ceiling death; only falling below floor is lethal
       if (traveler.y > TUNING.PLAYFIELD_FLOOR_Y) {
         boundaryDeath = 'floor';
       }
@@ -835,6 +842,7 @@ export function stepPhysics(
     contact: contactEvent,
     hitHazard,
     collectedShards,
+    rescuedLanterns,
     enteredPortal,
     boundaryDeath,
   };

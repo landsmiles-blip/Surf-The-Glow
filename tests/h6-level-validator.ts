@@ -1,29 +1,43 @@
 /**
- * H6′ — Re-Calibrated Difficulty, Open-Sky, Churn-Wall, Anti-Cheese, WCAG Contrast & Noisy-Bot Validator (D014–D016).
+ * H6′ — D017 Difficulty, Open-Sky, Compact Hazard, Anti-Cheese, Mid-Tone Contrast, Light Curtain & Companion Validator (D014–D017).
  *
  * Verifies:
  *  1. Exact 5-term D(L) across Levels 1–20 + 50 procedural seeds (L21–L70).
  *  2. All 13 Sawtooth inequalities across D1..D5.
  *  3. minClearanceRatio >= 3.2x on all 20 handcrafted levels + all 50 procedural seeds.
- *  4. D016 Open-Sky & Runway invariants:
- *     - levelOpenSkyPct >= 85% and minFrameOpenSkyPct >= 80% on all levels + procedural seeds
- *     - signatureSetPieceCount <= 2 per level
- *     - firstHazardEdgeM >= 100m (>= 150m on Level 1)
- *  5. WCAG 2.1 contrast across all 20 Realms + Bonus Rift:
- *     - White ribbon (#FFFFFF) >= 12.0:1 against all sky gradient stops
- *     - Luminous 3u hazardRim >= 3.0:1 against all sky stops and hazardFill
- *  6. Re-calibrated 200-trial human-lag indirect-pad snake-ribbon noisy-bot (350–650ms startup lag + thumb-lifts)
- *     pass rates inside stage target bands, earlyDeathUnder5sPct <= 10%, and churn-wall detector.
- *  7. Adversarial -220u Ceiling-Cheese Stress Check (mean cheese pass rate <= 15%).
+ *  4. D017 Open-Sky, Compact Hazard, Companion & Runway invariants:
+ *     - levelOpenSkyPct >= 85% and minFrameOpenSkyPct >= 85% on all levels + procedural seeds
+ *     - signatureSetPieceCount <= 1 per level (zero screen-filling walls)
+ *     - compact floating hazard max dimension <= 88u across all levels
+ *     - firstHazardEdgeM >= 52m (>= 75m on Level 1)
+ *     - Crystal Lanterns present (1 on L1, 2 on L2+) & shard-hazard clearance >= 56u
+ *  5. D017 Mid-Tone Sky Contrast across all 20 Realms + Bonus Rift:
+ *     - Every sky gradient stop satisfies 0.10 <= L <= 0.24 (repeals L <= 0.034)
+ *     - Shadow-backed white ribbon/ring (rgba(8,18,32,0.45)) >= 7.0:1 against all sky stops
+ *     - Dark hazardFill (L <= 0.020) + luminous 3u hazardRim >= 3.0:1 vs all sky stops & >= 12.0:1 vs fill
+ *  6. 200-trial calibrated human-lag indirect-pad snake-ribbon noisy-bot within stage bands + churn-wall guard.
+ *  7. Adversarial Stratosphere-Cheese Stress Check (0.0% sky-cheese) + 20-altitude Light Curtain sweep (0% portal-miss).
+ *  8. 450m 3-row Bonus Rift: 60 shards, 0 hazards, 100% zero-death pass, >= 30 effortless magnetic shards collected.
  */
 
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { computeLevelDifficulty, wcagContrastRatio, type LevelDifficultyMetrics } from '../src/physics/difficulty.ts';
+import {
+  computeLevelDifficulty,
+  computeMinShardHazardClearanceU,
+  relativeLuminance,
+  shadowBackedWhiteCR,
+  wcagContrastRatio,
+  type LevelDifficultyMetrics,
+} from '../src/physics/difficulty.ts';
 import { createBonusRift, createLevel, createProceduralLevel } from '../src/physics/levels.ts';
 import { BONUS_RIFT_PALETTE, REALMS, TUNING } from '../src/tuning.ts';
-import { runCeilingCheeseBotTrial, runNoisyBotTrial } from './noisy-bot.ts';
+import {
+  runCeilingCheeseBotTrial,
+  runNoisyBotTrial,
+  runPortalAltitudeSweepTest,
+} from './noisy-bot.ts';
 
 interface LevelValidationRow {
   levelNumber: number;
@@ -33,6 +47,9 @@ interface LevelValidationRow {
   lengthM: number;
   hazardCount: number;
   signatureSetPieceCount: number;
+  maxHazardFootprintU: number;
+  lanternCount: number;
+  minShardClearanceU: number;
   firstHazardEdgeM: number;
   minFrameOpenSkyPct: number;
   levelOpenSkyPct: number;
@@ -56,7 +73,7 @@ interface LevelValidationRow {
   targetBand: [number, number];
   bandPassed: boolean;
   clearancePassed: boolean;
-  d016Passed: boolean;
+  d017Passed: boolean;
   antiCheatOk: boolean;
 }
 
@@ -77,24 +94,37 @@ function getTargetBand(levelNumber: number, stage: number): [number, number] {
 
 const tStart = performance.now();
 
-// 1. Verify WCAG Contrast on all 20 Realms + Bonus Rift
+// 1. Verify D017 Mid-Tone Sky Contrast on all 20 Realms + Bonus Rift
 const contrastRows = [...REALMS, BONUS_RIFT_PALETTE].map((r) => {
   const skyStops = [r.bgTop, r.bgMid1, r.bgMid2, r.bgBottom];
-  const minWhiteCR = Math.min(...skyStops.map((bg) => wcagContrastRatio('#FFFFFF', bg)));
-  const minRimCR = Math.min(
-    ...[...skyStops, r.hazardFill].map((bg) => wcagContrastRatio(r.hazardRim, bg)),
-  );
+  const skyLuminances = skyStops.map((bg) => relativeLuminance(bg));
+  const minSkyL = Math.min(...skyLuminances);
+  const maxSkyL = Math.max(...skyLuminances);
+  const hazardFillL = relativeLuminance(r.hazardFill);
+  const minShadowWhiteCR = Math.min(...skyStops.map((bg) => shadowBackedWhiteCR(bg)));
+  const minRimSkyCR = Math.min(...skyStops.map((bg) => wcagContrastRatio(r.hazardRim, bg)));
+  const rimFillCR = wcagContrastRatio(r.hazardRim, r.hazardFill);
   return {
     levelId: r.levelId,
     name: r.name,
-    minWhiteCR: Number(minWhiteCR.toFixed(2)),
-    minRimCR: Number(minRimCR.toFixed(2)),
-    passed: minWhiteCR >= 12.0 && minRimCR >= 3.0,
+    minSkyL: Number(minSkyL.toFixed(3)),
+    maxSkyL: Number(maxSkyL.toFixed(3)),
+    hazardFillL: Number(hazardFillL.toFixed(4)),
+    minShadowWhiteCR: Number(minShadowWhiteCR.toFixed(2)),
+    minRimSkyCR: Number(minRimSkyCR.toFixed(2)),
+    rimFillCR: Number(rimFillCR.toFixed(2)),
+    passed:
+      minSkyL >= TUNING.MIDTONE_SKY_L_MIN &&
+      maxSkyL <= TUNING.MIDTONE_SKY_L_MAX &&
+      hazardFillL <= 0.02 &&
+      minShadowWhiteCR >= 7.0 &&
+      minRimSkyCR >= 3.0 &&
+      rimFillCR >= 12.0,
   };
 });
 const contrastAllPassed = contrastRows.every((r) => r.passed);
 
-// 2. Handcrafted Levels 1–20: Compute D(L) + Open-Sky + Runway + 200-trial calibrated noisy-bot
+// 2. Handcrafted Levels 1–20: Compute D(L) + Open-Sky + Compact Footprints + 200-trial noisy-bot
 const TRIALS_PER_LEVEL = 200;
 const levelRows: LevelValidationRow[] = [];
 const metricsByLevel: LevelDifficultyMetrics[] = [];
@@ -103,6 +133,13 @@ for (let L = 1; L <= TUNING.HANDCRAFTED_LEVEL_COUNT; L++) {
   const baseLvl = createLevel(L);
   const m = computeLevelDifficulty(baseLvl);
   metricsByLevel.push(m);
+
+  const maxHazardFootprintU = baseLvl.hazards.reduce(
+    (mx, h) => Math.max(mx, h.width, h.height),
+    0,
+  );
+  const minShardClearanceU = computeMinShardHazardClearanceU(baseLvl.shards, baseLvl.hazards);
+  const lanternCount = baseLvl.lanterns.length;
 
   let passes = 0;
   let earlyDeathsUnder5s = 0;
@@ -144,13 +181,17 @@ for (let L = 1; L <= TUNING.HANDCRAFTED_LEVEL_COUNT; L++) {
     m.levelOpenSkyPct >= TUNING.OPEN_SKY_MIN_LEVEL_PCT &&
     m.minFrameOpenSkyPct >= TUNING.OPEN_SKY_MIN_FRAME_PCT;
   const sigCountOk = m.signatureSetPieceCount <= TUNING.MAX_SIGNATURE_SETPIECES_PER_LEVEL;
+  const compactOk = maxHazardFootprintU <= TUNING.COMPACT_HAZARD_MAX_U;
   const runwayOk = m.firstHazardEdgeM >= minRunwayReq;
+  const lanternOk = L === 1 ? lanternCount >= 1 : lanternCount === 2;
+  const shardClearOk = minShardClearanceU >= 56;
   const noChurnWall =
     earlyDeathUnder5sPct <= 10.0 &&
     maxSingleHazardRunKillPct <= 25.0 &&
     (m.stage < 3 || maxSingleHazardDeathSharePct <= 40.0);
 
-  const d016Passed = openSkyOk && sigCountOk && runwayOk && noChurnWall;
+  const d017Passed =
+    openSkyOk && sigCountOk && compactOk && runwayOk && lanternOk && shardClearOk && noChurnWall;
   const realm = REALMS[L - 1];
 
   levelRows.push({
@@ -161,6 +202,9 @@ for (let L = 1; L <= TUNING.HANDCRAFTED_LEVEL_COUNT; L++) {
     lengthM: m.lengthM,
     hazardCount: m.hazardCount,
     signatureSetPieceCount: m.signatureSetPieceCount,
+    maxHazardFootprintU: Number(maxHazardFootprintU.toFixed(1)),
+    lanternCount,
+    minShardClearanceU: Number(minShardClearanceU.toFixed(1)),
     firstHazardEdgeM: Number(m.firstHazardEdgeM.toFixed(1)),
     minFrameOpenSkyPct: Number((m.minFrameOpenSkyPct * 100).toFixed(1)),
     levelOpenSkyPct: Number((m.levelOpenSkyPct * 100).toFixed(1)),
@@ -184,12 +228,12 @@ for (let L = 1; L <= TUNING.HANDCRAFTED_LEVEL_COUNT; L++) {
     targetBand: band,
     bandPassed,
     clearancePassed,
-    d016Passed,
+    d017Passed,
     antiCheatOk,
   });
 }
 
-// 3. Assert all Sawtooth Inequalities across D1..D5
+// 3. Assert all 13 Sawtooth Inequalities across D1..D5
 const sawtoothChecks: Array<{ check: string; passed: boolean; values: string }> = [];
 for (let d = 0; d < 5; d++) {
   const b = d * 4;
@@ -222,7 +266,7 @@ for (let d = 0; d < 5; d++) {
 }
 const sawtoothPassed = sawtoothChecks.every((c) => c.passed);
 
-// 4. Verify 50 Deterministic Procedural Seeds (Levels 21–70) + Bonus Rift
+// 4. Verify 50 Deterministic Procedural Seeds (Levels 21–70)
 const PROCEDURAL_SEEDS = 50;
 const PROC_TRIALS = 20;
 const proceduralRows: Array<{
@@ -235,6 +279,8 @@ const proceduralRows: Array<{
   minFrameOpenSkyPct: number;
   levelOpenSkyPct: number;
   signatureSetPieceCount: number;
+  maxHazardFootprintU: number;
+  lanternCount: number;
   minClearanceRatio: number;
   D: number;
   botPassRatePct: number;
@@ -246,6 +292,10 @@ for (let i = 0; i < PROCEDURAL_SEEDS; i++) {
   const seed = ((levelNum * 2654435761) ^ (i * 977)) >>> 0;
   const baseProc = createProceduralLevel(levelNum, seed);
   const m = computeLevelDifficulty(baseProc);
+  const maxHazardFootprintU = baseProc.hazards.reduce(
+    (mx, h) => Math.max(mx, h.width, h.height),
+    0,
+  );
   let passes = 0;
   for (let t = 0; t < PROC_TRIALS; t++) {
     const lvl = createProceduralLevel(levelNum, seed);
@@ -258,6 +308,8 @@ for (let i = 0; i < PROCEDURAL_SEEDS; i++) {
     m.minFrameOpenSkyPct >= TUNING.OPEN_SKY_MIN_FRAME_PCT &&
     m.levelOpenSkyPct >= TUNING.OPEN_SKY_MIN_LEVEL_PCT &&
     m.signatureSetPieceCount <= TUNING.MAX_SIGNATURE_SETPIECES_PER_LEVEL &&
+    maxHazardFootprintU <= TUNING.COMPACT_HAZARD_MAX_U &&
+    baseProc.lanterns.length === 2 &&
     m.firstHazardEdgeM >= TUNING.RUNWAY_SAFE_M &&
     m.D >= 0 &&
     m.D <= 1 &&
@@ -272,6 +324,8 @@ for (let i = 0; i < PROCEDURAL_SEEDS; i++) {
     minFrameOpenSkyPct: Number((m.minFrameOpenSkyPct * 100).toFixed(1)),
     levelOpenSkyPct: Number((m.levelOpenSkyPct * 100).toFixed(1)),
     signatureSetPieceCount: m.signatureSetPieceCount,
+    maxHazardFootprintU: Number(maxHazardFootprintU.toFixed(1)),
+    lanternCount: baseProc.lanterns.length,
     minClearanceRatio: Number(m.minClearanceRatio.toFixed(2)),
     D: Number(m.D.toFixed(4)),
     botPassRatePct: rate,
@@ -280,7 +334,7 @@ for (let i = 0; i < PROCEDURAL_SEEDS; i++) {
 }
 const proceduralPassed = proceduralRows.every((p) => p.passed);
 
-// 5. Adversarial -220u Open-Sky Ceiling-Cheese Stress Check
+// 5. Adversarial Stratosphere Ceiling-Cheese Stress Check (must be 0.0%)
 const cheeseLevels = [2, 5, 9, 11, 13, 17, 20];
 const cheeseResults = cheeseLevels.map((L) => {
   let passes = 0;
@@ -294,15 +348,25 @@ const cheeseResults = cheeseLevels.map((L) => {
 const meanCheesePassPct = Number(
   (cheeseResults.reduce((s, r) => s + r.cheesePassPct, 0) / cheeseResults.length).toFixed(1),
 );
-const antiCheesePassed = meanCheesePassPct <= 15.0;
+const antiCheesePassed = meanCheesePassPct === 0.0;
 
-// Verify Bonus Rift is zero-death (100% pass rate)
+// 6. Unmissable Full-Height Light Curtain Altitude Sweep (0% portal-miss across [-1180u .. +975u])
+const portalSweep = runPortalAltitudeSweepTest(createLevel(1));
+const portalZeroMissPassed = portalSweep.misses === 0;
+
+// 7. 450m 3-Row Bonus Rift Check (60 shards, 0 hazards, 100% pass, effortless magnetic pickup >= 30)
+const bonusLvl = createBonusRift(3);
 const bonusRes = runNoisyBotTrial(createBonusRift(3), 99991);
+const bonusRiftPassed =
+  bonusLvl.hazards.length === 0 &&
+  bonusLvl.shards.length === 60 &&
+  bonusRes.passed &&
+  bonusRes.shardsCollected >= 30;
 
 const allLevelsClearance = levelRows.every((r) => r.clearancePassed);
 const allLevelsAntiCheat = levelRows.every((r) => r.antiCheatOk);
 const allLevelsBand = levelRows.every((r) => r.bandPassed);
-const allLevelsD016 = levelRows.every((r) => r.d016Passed);
+const allLevelsD017 = levelRows.every((r) => r.d017Passed);
 const noEarlyDensitySaturation = levelRows
   .filter((r) => r.levelNumber < TUNING.HANDCRAFTED_LEVEL_COUNT)
   .every((r) => r.nDensity < 1.0);
@@ -319,12 +383,13 @@ const passed =
   allLevelsClearance &&
   allLevelsAntiCheat &&
   allLevelsBand &&
-  allLevelsD016 &&
+  allLevelsD017 &&
   noEarlyDensitySaturation &&
   swoopingVertArcsOk &&
   proceduralPassed &&
   antiCheesePassed &&
-  bonusRes.passed;
+  portalZeroMissPassed &&
+  bonusRiftPassed;
 
 const elapsedMs = Math.round(performance.now() - tStart);
 
@@ -337,8 +402,21 @@ const report = {
     totalHandcraftedBotTrials: levelRows.length * TRIALS_PER_LEVEL,
     proceduralSeedsVerified: PROCEDURAL_SEEDS,
     trialsPerProceduralSeed: PROC_TRIALS,
-    minWhiteRibbonCR: Math.min(...contrastRows.map((c) => c.minWhiteCR)),
-    minHazardRimCR: Math.min(...contrastRows.map((c) => c.minRimCR)),
+    minSkyL: Math.min(...contrastRows.map((c) => c.minSkyL)),
+    maxSkyL: Math.max(...contrastRows.map((c) => c.maxSkyL)),
+    maxHazardFillL: Math.max(...contrastRows.map((c) => c.hazardFillL)),
+    minShadowBackedWhiteCR: Math.min(...contrastRows.map((c) => c.minShadowWhiteCR)),
+    minHazardRimSkyCR: Math.min(...contrastRows.map((c) => c.minRimSkyCR)),
+    minHazardRimFillCR: Math.min(...contrastRows.map((c) => c.rimFillCR)),
+    maxHazardFootprintAcrossAll: Math.max(
+      ...levelRows.map((r) => r.maxHazardFootprintU),
+      ...proceduralRows.map((p) => p.maxHazardFootprintU),
+    ),
+    maxSignatureSetPiecesAcrossAll: Math.max(
+      ...levelRows.map((r) => r.signatureSetPieceCount),
+      ...proceduralRows.map((p) => p.signatureSetPieceCount),
+    ),
+    minShardHazardClearanceU: Math.min(...levelRows.map((r) => r.minShardClearanceU)),
     minClearanceRatioAcrossAll: Math.min(
       ...levelRows.map((r) => r.minClearanceRatio),
       ...proceduralRows.map((p) => p.minClearanceRatio),
@@ -358,22 +436,27 @@ const report = {
     maxEarlyDeathUnder5sPct: Math.max(...levelRows.map((r) => r.earlyDeathUnder5sPct)),
     maxSingleHazardRunKillPct: Math.max(...levelRows.map((r) => r.maxSingleHazardRunKillPct)),
     meanCheesePassPct,
+    portalAltitudesTested: portalSweep.tested,
+    portalMissCount: portalSweep.misses,
+    bonusRiftShardCount: bonusLvl.shards.length,
+    bonusRiftBotShardsCollected: bonusRes.shardsCollected,
+    bonusRiftZeroDeathPassed: bonusRiftPassed,
     proceduralMinD: Math.min(...proceduralRows.map((p) => p.D)),
     proceduralMaxD: Math.max(...proceduralRows.map((p) => p.D)),
     proceduralMinBotPassPct: Math.min(...proceduralRows.map((p) => p.botPassRatePct)),
     proceduralMaxBotPassPct: Math.max(...proceduralRows.map((p) => p.botPassRatePct)),
-    bonusRiftZeroDeathPassed: bonusRes.passed,
     contrastAllPassed,
     sawtoothPassed,
     allLevelsClearance,
     allLevelsAntiCheat,
     allLevelsBand,
-    allLevelsD016,
+    allLevelsD017,
     noEarlyDensitySaturation,
     meanVertDeltaL2ToL20: Number(meanVertDeltaL2ToL20.toFixed(3)),
     swoopingVertArcsOk,
     proceduralPassed,
     antiCheesePassed,
+    portalZeroMissPassed,
   },
   sawtoothChecks,
   cheeseResults,
@@ -394,11 +477,11 @@ console.log('=== Levels 1-20 D(L), Open-Sky, Runway & Re-Calibrated Bot ===');
 for (const r of levelRows) {
   console.log(
     `L${String(r.levelNumber).padStart(2)} [${r.realmName.padEnd(16)}] D${r.dimensionId}S${r.stage} ${r.lengthM}m ` +
-      `sky=${r.minFrameOpenSkyPct}%/${r.levelOpenSkyPct}% run=${r.firstHazardEdgeM}m sig=${r.signatureSetPieceCount} ` +
+      `sky=${r.minFrameOpenSkyPct}%/${r.levelOpenSkyPct}% max=${r.maxHazardFootprintU}u run=${r.firstHazardEdgeM}m sig=${r.signatureSetPieceCount} lan=${r.lanternCount} ` +
       `gap=${r.minGapU}u(${r.minClearanceRatio}x) D=${r.D.toFixed(4)} ` +
       `bot=${r.botPassRatePct.toFixed(1)}%[t:${r.targetBand[0]}-${r.targetBand[1]}] ` +
       `<5s=${r.earlyDeathUnder5sPct}% top=${r.maxSingleHazardRunKillPct}%run(${r.maxSingleHazardDeathSharePct}%death:${r.topKillerId ?? 'none'}) ` +
-      `${r.bandPassed && r.d016Passed && r.clearancePassed ? 'OK' : 'MISS'}`,
+      `${r.bandPassed && r.d017Passed && r.clearancePassed ? 'OK' : 'MISS'}`,
   );
 }
 if (!passed) {
@@ -406,12 +489,15 @@ if (!passed) {
   for (const c of sawtoothChecks.filter((s) => !s.passed)) {
     console.error('Sawtooth fail:', c);
   }
-  for (const r of levelRows.filter((x) => !x.bandPassed || !x.clearancePassed || !x.d016Passed)) {
+  for (const r of levelRows.filter((x) => !x.bandPassed || !x.clearancePassed || !x.d017Passed)) {
     console.error('Level fail:', r);
   }
   for (const p of proceduralRows.filter((x) => !x.passed)) {
     console.error('Procedural fail:', p);
   }
+  if (!antiCheesePassed) console.error('Cheese fail:', cheeseResults);
+  if (!portalZeroMissPassed) console.error('Portal sweep fail:', portalSweep);
+  if (!bonusRiftPassed) console.error('Bonus rift fail:', bonusRes);
   process.exit(1);
 }
-console.log("H6' PASSED (D016 Open-Sky + D(L) Sawtooth + 20 Realms WCAG + Anti-Cheese + 4,000 handcrafted & 1,000 procedural bot trials)");
+console.log("H6' PASSED (D017 Mid-Tone + Light Curtain 0%-Miss + Compact Hazards + 0%-Cheese + D(L) Sawtooth + 5,000 bot trials)");

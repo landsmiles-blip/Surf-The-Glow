@@ -43,6 +43,7 @@ function getHud(): HudElements {
     completeTitle: byId<HTMLElement>('complete-title'),
     completeStars: byId<HTMLElement>('complete-stars'),
     completeShards: byId<HTMLElement>('complete-shards'),
+    completeWisps: byId<HTMLElement>('complete-wisps'),
     rewardedPanel: byId<HTMLElement>('rewarded-panel'),
     multNeedle: byId<HTMLElement>('mult-needle'),
     claimMultBtn: byId<HTMLButtonElement>('btn-claim-mult'),

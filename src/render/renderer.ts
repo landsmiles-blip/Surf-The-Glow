@@ -8,6 +8,8 @@ import {
 import type { LayoutMetrics, Rect } from '../layout/viewport.ts';
 import { worldToScreen } from '../layout/viewport.ts';
 import type {
+  CrystalLantern,
+  FireflyWisp,
   Hazard,
   PortalState,
   ResonanceShard,
@@ -33,12 +35,16 @@ export interface RenderState {
   simTimeS: number;
   alpha: number; // Render interpolation alpha in [0, 1]
   cameraX: number;
+  cameraY: number;
   shakeX: number;
   shakeY: number;
   traveler: TravelerState;
   segments: readonly RibbonSegment[];
   hazards: readonly Hazard[];
   shards: readonly ResonanceShard[];
+  lanterns?: readonly CrystalLantern[];
+  wisps?: readonly FireflyWisp[];
+  pickupHaloPulse?: number;
   portal: PortalState;
   particles: ParticlePool;
   padInk: readonly PadInkSample[];
@@ -126,6 +132,23 @@ function createOffscreenCanvas(w: number, h: number): HTMLCanvasElement | null {
 function smoothstep(t: number): number {
   const c = Math.max(0, Math.min(1, t));
   return c * c * (3 - 2 * c);
+}
+
+function lerpHexColor(hexA: string, hexB: string, t: number): string {
+  const c = Math.max(0, Math.min(1, t));
+  const a = hexA.startsWith('#') ? hexA.slice(1) : hexA;
+  const b = hexB.startsWith('#') ? hexB.slice(1) : hexB;
+  if (a.length !== 6 || b.length !== 6) return hexA;
+  const ar = parseInt(a.slice(0, 2), 16);
+  const ag = parseInt(a.slice(2, 4), 16);
+  const ab = parseInt(a.slice(4, 6), 16);
+  const br = parseInt(b.slice(0, 2), 16);
+  const bg = parseInt(b.slice(2, 4), 16);
+  const bb = parseInt(b.slice(4, 6), 16);
+  const r = Math.round(ar + (br - ar) * c);
+  const g = Math.round(ag + (bg - ag) * c);
+  const bl = Math.round(ab + (bb - ab) * c);
+  return `rgb(${r}, ${g}, ${bl})`;
 }
 
 function drawSoftGaussianPuff(
@@ -225,7 +248,7 @@ export class RiftlineRenderer {
   }
 
   private ensureRealmSprites(palette: RealmPalette): BootSprites | null {
-    const key = `${palette.levelId}_${palette.dimensionId}_${palette.bgTop}_${palette.wispRgb}`;
+    const key = `${palette.levelId}_${palette.dimensionId}_${palette.bgTop}_${palette.cloudTint}`;
     if (this.sprites && this.cachedSpriteRealmKey === key) {
       return this.sprites;
     }
@@ -274,32 +297,32 @@ export class RiftlineRenderer {
     const cctx = cloudDeck.getContext('2d')!;
     cctx.clearRect(0, 0, 640, 240);
     const botRgb = this.getRgbTuple(palette.bgBottom);
-    const topRgb = this.getRgbTuple(palette.bgTop);
-    for (let i = 0; i < 46; i++) {
+    const cloudRgb = this.getRgbTuple(palette.cloudTint);
+    for (let i = 0; i < 48; i++) {
       const cx = rnd() * 640;
       const crest =
         Math.sin((cx / 640) * Math.PI * 2) * 18 + Math.cos((cx / 640) * Math.PI * 4) * 12;
-      const cy = 96 + crest + rnd() * 105;
-      const r = 38 + rnd() * 58;
-      const alpha = 0.14 + rnd() * 0.18;
-      drawSoftGaussianPuff(cctx, cx, cy, r, palette.deckRgb, topRgb, alpha);
-      if (cx - r < 0) drawSoftGaussianPuff(cctx, cx + 640, cy, r, palette.deckRgb, topRgb, alpha);
-      if (cx + r > 640) drawSoftGaussianPuff(cctx, cx - 640, cy, r, palette.deckRgb, topRgb, alpha);
+      const cy = 92 + crest + rnd() * 100;
+      const r = 38 + rnd() * 56;
+      const alpha = 0.24 + rnd() * 0.26;
+      drawSoftGaussianPuff(cctx, cx, cy, r, cloudRgb, botRgb, alpha);
+      if (cx - r < 0) drawSoftGaussianPuff(cctx, cx + 640, cy, r, cloudRgb, botRgb, alpha);
+      if (cx + r > 640) drawSoftGaussianPuff(cctx, cx - 640, cy, r, cloudRgb, botRgb, alpha);
     }
-    for (let i = 0; i < 24; i++) {
+    for (let i = 0; i < 28; i++) {
       const cx = rnd() * 640;
-      const cy = 138 + rnd() * 78;
+      const cy = 128 + rnd() * 78;
       const r = 24 + rnd() * 38;
-      const alpha = 0.09 + rnd() * 0.12;
-      drawSoftGaussianPuff(cctx, cx, cy, r, palette.wispRgb, palette.deckRgb, alpha);
-      if (cx - r < 0) drawSoftGaussianPuff(cctx, cx + 640, cy, r, palette.wispRgb, palette.deckRgb, alpha);
-      if (cx + r > 640) drawSoftGaussianPuff(cctx, cx - 640, cy, r, palette.wispRgb, palette.deckRgb, alpha);
+      const alpha = 0.34 + rnd() * 0.26;
+      drawSoftGaussianPuff(cctx, cx, cy, r, '255, 255, 255', cloudRgb, alpha);
+      if (cx - r < 0) drawSoftGaussianPuff(cctx, cx + 640, cy, r, '255, 255, 255', cloudRgb, alpha);
+      if (cx + r > 640) drawSoftGaussianPuff(cctx, cx - 640, cy, r, '255, 255, 255', cloudRgb, alpha);
     }
-    const mistFloor = cctx.createLinearGradient(0, 148, 0, 240);
-    mistFloor.addColorStop(0, `rgba(${botRgb}, 0)`);
-    mistFloor.addColorStop(1, `rgba(${botRgb}, 0.56)`);
+    const mistFloor = cctx.createLinearGradient(0, 152, 0, 240);
+    mistFloor.addColorStop(0, `rgba(${cloudRgb}, 0)`);
+    mistFloor.addColorStop(1, `rgba(${cloudRgb}, 0.52)`);
     cctx.fillStyle = mistFloor;
-    cctx.fillRect(0, 148, 640, 92);
+    cctx.fillRect(0, 152, 640, 88);
 
     const wispSpecs: Array<Array<[number, number, number]>> = [
       [[82, 64, 34], [132, 52, 42], [184, 58, 36], [232, 68, 28], [156, 66, 38]],
@@ -311,10 +334,10 @@ export class RiftlineRenderer {
       wctx.clearRect(0, 0, 320, 120);
       const puffs = wispSpecs[idx];
       for (const [px, py, pr] of puffs) {
-        drawSoftGaussianPuff(wctx, px, py + 6, pr * 1.15, palette.deckRgb, topRgb, 0.34);
+        drawSoftGaussianPuff(wctx, px, py + 6, pr * 1.15, cloudRgb, botRgb, 0.34);
       }
       for (const [px, py, pr] of puffs) {
-        drawSoftGaussianPuff(wctx, px, py - 2, pr, palette.wispRgb, palette.deckRgb, 0.26);
+        drawSoftGaussianPuff(wctx, px, py - 2, pr, '255, 255, 255', cloudRgb, 0.28);
       }
     });
 
@@ -516,19 +539,21 @@ export class RiftlineRenderer {
       this.drawOnboardingWorldHint(ctx, layout, state);
     }
 
-    this.drawPlayfieldBounds(ctx, layout, palette.ribbonGlow);
+    this.drawPlayfieldBounds(ctx, layout, state.cameraY, palette.ribbonGlow);
     this.drawPortal(ctx, layout, state, palette);
     this.drawShards(ctx, layout, state, palette);
+    this.drawLanterns(ctx, layout, state, palette);
 
-    // Calligraphic Tapered Light Ribbon (raw physics segments rendered via Catmull-Rom)
+    // Calligraphic Tapered Light Ribbon (raw physics segments rendered via Chaikin + Catmull-Rom + crisp dark drop-shadow)
     this.drawRibbons(ctx, layout, state, palette);
 
-    // All 5 sculpted high-contrast hazards
+    // Compact floating high-contrast hazards
     this.drawHazards(ctx, layout, state, palette);
 
-    // Velocity-reactive wake + Hollow Luminous Astral Ring
+    // Velocity-reactive wake + Hollow Luminous Astral Ring + Rescued Firefly Wisps
     if (state.phase !== 'dead') {
       this.drawTravelerTrail(ctx, layout, state, palette);
+      this.drawWisps(ctx, layout, state);
       this.drawTraveler(ctx, layout, state, palette);
     }
 
@@ -605,8 +630,8 @@ export class RiftlineRenderer {
   ): void {
     const outerGrad = ctx.createLinearGradient(0, 0, 0, viewportH);
     outerGrad.addColorStop(0, palette.ambientOuter);
-    outerGrad.addColorStop(0.45, palette.bgTop);
-    outerGrad.addColorStop(1, palette.bgBottom);
+    outerGrad.addColorStop(0.5, palette.peakTop);
+    outerGrad.addColorStop(1, palette.bgTop);
     ctx.fillStyle = outerGrad;
     ctx.fillRect(0, 0, viewportW, viewportH);
 
@@ -662,27 +687,29 @@ export class RiftlineRenderer {
     palette: RealmPalette,
   ): void {
     const { playfield, worldScale } = layout;
+    const stratFrac = smoothstep(-state.cameraY / 680);
 
-    // 1. Deep velvety midnight cosmic gradient (per-level 20-Realm palette, CR >= 12:1 white ribbon!)
+    // 1. D017 Seamless Mid-Tone Sky (L = 0.10-0.24) transitioning smoothly to Starry Stratosphere on high arcs
     const skyGrad = ctx.createLinearGradient(
       playfield.x,
       playfield.y,
       playfield.x,
       playfield.y + playfield.h,
     );
-    skyGrad.addColorStop(0, palette.bgTop);
-    skyGrad.addColorStop(0.42, palette.bgMid1);
-    skyGrad.addColorStop(0.76, palette.bgMid2);
-    skyGrad.addColorStop(1, palette.bgBottom);
+    skyGrad.addColorStop(0, lerpHexColor(palette.bgTop, '#040814', stratFrac * 0.94));
+    skyGrad.addColorStop(0.42, lerpHexColor(palette.bgMid1, '#070F24', stratFrac * 0.92));
+    skyGrad.addColorStop(0.76, lerpHexColor(palette.bgMid2, '#0D1934', stratFrac * 0.88));
+    skyGrad.addColorStop(1, lerpHexColor(palette.bgBottom, palette.bgTop, stratFrac * 0.82));
     ctx.fillStyle = skyGrad;
     ctx.fillRect(playfield.x, playfield.y, playfield.w, playfield.h);
 
-    // 2. Twinkling celestial gold/cyan/ivory starfield
-    this.drawStarSet(ctx, playfield, state.cameraX, state.simTimeS, 0.92);
+    // 2. Twinkling celestial starfield: subtle shimmer at low altitude, vivid starry cosmos in stratosphere
+    const starAlpha = 0.24 + 0.74 * stratFrac;
+    this.drawStarSet(ctx, playfield, state.cameraX, state.simTimeS, starAlpha, state.cameraY);
 
-    // 3. Soft mystical bioluminescent aurora current in upper cosmos
+    // 3. Soft atmospheric aurora current in upper cosmos
     ctx.save();
-    const baseAuroraY = playfield.y + playfield.h * 0.22;
+    const baseAuroraY = playfield.y + playfield.h * 0.22 - state.cameraY * 0.18 * worldScale;
     const auroraGrad = ctx.createLinearGradient(
       playfield.x,
       baseAuroraY - 36 * worldScale,
@@ -692,7 +719,7 @@ export class RiftlineRenderer {
     auroraGrad.addColorStop(0, 'rgba(0, 0, 0, 0)');
     auroraGrad.addColorStop(0.35, palette.ribbonGlow);
     auroraGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    ctx.globalAlpha = 0.085;
+    ctx.globalAlpha = 0.1 + 0.08 * stratFrac;
     ctx.fillStyle = auroraGrad;
     ctx.beginPath();
     ctx.moveTo(playfield.x, baseAuroraY);
@@ -722,7 +749,7 @@ export class RiftlineRenderer {
         const t = ((state.simTimeS * 0.28 + i * 0.25) % 1);
         const rx = (36 + t * playfield.w * 0.68);
         const ry = (60 + t * playfield.h * 0.52);
-        ctx.globalAlpha = Math.sin(t * Math.PI) * 0.14;
+        ctx.globalAlpha = Math.sin(t * Math.PI) * 0.16;
         ctx.beginPath();
         ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
         ctx.stroke();
@@ -731,9 +758,9 @@ export class RiftlineRenderer {
     } else if (state.dimensionId === 5) {
       ctx.save();
       const cx = playfield.x + playfield.w * 0.5;
-      const cy = playfield.y + playfield.h * 0.28;
+      const cy = playfield.y + playfield.h * 0.28 - state.cameraY * 0.15 * worldScale;
       const r = playfield.w * 0.32;
-      ctx.globalAlpha = 0.11;
+      ctx.globalAlpha = 0.14;
       ctx.strokeStyle = palette.ribbonGlow;
       ctx.lineWidth = 1.25;
       ctx.setLineDash([8, 12]);
@@ -748,62 +775,63 @@ export class RiftlineRenderer {
       ctx.restore();
     }
 
-    // 4. Deep silhouette astral peaks & subtle swirling nebula wisps (alpha <= 0.24)
+    // 4. Distant landmark ridges + drifting clouds + fluffy bottom horizon cloud deck (receding below in stratosphere!)
     if (this.sprites) {
+      const horizonDrop = -state.cameraY * 0.42 * worldScale;
       const peakSprite = this.sprites.peaks;
       const peakScale = Math.max(0.55, playfield.w / 420);
       const peakW = peakSprite.width * peakScale;
       const peakH = peakSprite.height * peakScale;
-      const peakY = playfield.y + playfield.h - peakH * 0.92;
+      const peakY = playfield.y + playfield.h - peakH * 0.88 + horizonDrop * 0.65;
       const peakShift = ((state.cameraX * 0.065 * worldScale) % peakW + peakW) % peakW;
 
       ctx.save();
-      ctx.globalAlpha = 0.58;
+      ctx.globalAlpha = 0.42 * (1 - stratFrac * 0.65);
       for (let sx = playfield.x - peakShift; sx < playfield.x + playfield.w; sx += peakW) {
         ctx.drawImage(peakSprite, sx, peakY, peakW, peakH);
       }
 
-      // Subtle bioluminescent nebula wisps (alpha <= 0.22, zero bright washout!)
+      // Soft daytime/twilight cloud wisps drifting across upper & mid sky
       const wisps = this.sprites.wisps;
       const wrapSpan = playfield.w + 340 * worldScale;
       for (const w of this.wisps) {
         const sprite = wisps[w.spriteIdx];
-        const sw = sprite.width * w.scale * worldScale * 0.86;
-        const sh = sprite.height * w.scale * worldScale * 0.86;
+        const sw = sprite.width * w.scale * worldScale * 0.88;
+        const sh = sprite.height * w.scale * worldScale * 0.88;
         const rawX =
           ((w.x * worldScale - state.cameraX * w.speed * worldScale) % wrapSpan + wrapSpan) %
           wrapSpan;
         const sx = playfield.x + rawX - 180 * worldScale;
-        const sy = playfield.y + playfield.h * w.yFrac;
-        ctx.globalAlpha = Math.min(0.22, w.alpha);
+        const sy = playfield.y + playfield.h * w.yFrac + horizonDrop * 0.55;
+        ctx.globalAlpha = Math.min(0.28, w.alpha * 1.4) * (1 - stratFrac * 0.55);
         ctx.drawImage(sprite, sx, sy, sw, sh);
       }
 
-      // Subtle deep bioluminescent lower cosmic mist bank (alpha <= 0.24)
+      // Lush soft white/tinted cumulus cloud bank along the bottom horizon (recedes below on high climbs)
       const deck = this.sprites.cloudDeck;
       const deckScale = Math.max(0.55, playfield.w / 400);
       const deckW = deck.width * deckScale;
       const deckH = deck.height * deckScale;
-      const deckY = playfield.y + playfield.h - deckH * 0.88;
+      const deckY = playfield.y + playfield.h - deckH * 0.82 + horizonDrop;
       const deckShift = ((state.cameraX * 0.13 * worldScale) % deckW + deckW) % deckW;
-      ctx.globalAlpha = 0.24;
+      ctx.globalAlpha = 0.72 * (1 - stratFrac * 0.45);
       for (let sx = playfield.x - deckShift; sx < playfield.x + playfield.w; sx += deckW) {
         ctx.drawImage(deck, sx, deckY, deckW, deckH);
       }
       ctx.restore();
     }
 
-    // Gentle deep vignette at horizon edge so progress bar stays ultra-crisp
-    const mistH = playfield.h * 0.12;
+    // Subtle bottom contrast vignette behind the horizon progress bar
+    const mistH = playfield.h * 0.1;
     const mistGrad = ctx.createLinearGradient(
       0,
       playfield.y + playfield.h - mistH,
       0,
       playfield.y + playfield.h,
     );
-    const botRgb = this.getRgbTuple(palette.bgTop);
-    mistGrad.addColorStop(0, `rgba(${botRgb}, 0)`);
-    mistGrad.addColorStop(1, `rgba(${botRgb}, 0.42)`);
+    const outerRgb = this.getRgbTuple(palette.ambientOuter);
+    mistGrad.addColorStop(0, `rgba(${outerRgb}, 0)`);
+    mistGrad.addColorStop(1, `rgba(${outerRgb}, 0.28)`);
     ctx.fillStyle = mistGrad;
     ctx.fillRect(playfield.x, playfield.y + playfield.h - mistH, playfield.w, mistH);
   }
@@ -814,12 +842,14 @@ export class RiftlineRenderer {
     cameraX: number,
     simTimeS: number,
     alphaScale: number,
+    cameraY = 0,
   ): void {
     ctx.save();
     for (const st of this.stars) {
       const wx = ((st.x - cameraX * st.speed) % 1600 + 1600) % 1600;
       const sx = bounds.x + (wx / 1600) * bounds.w;
-      const sy = bounds.y + (st.y / TUNING.WORLD_HEIGHT) * bounds.h;
+      const wy = ((st.y - cameraY * st.speed * 0.55) % TUNING.WORLD_HEIGHT + TUNING.WORLD_HEIGHT) % TUNING.WORLD_HEIGHT;
+      const sy = bounds.y + (wy / TUNING.WORLD_HEIGHT) * bounds.h;
       const twinkle = 0.25 + 0.75 * (0.5 + 0.5 * Math.sin(simTimeS * st.twinkleRate + st.phase));
       ctx.globalAlpha = twinkle * alphaScale;
       ctx.fillStyle = st.tint;
@@ -874,10 +904,11 @@ export class RiftlineRenderer {
   private drawPlayfieldBounds(
     ctx: CanvasRenderingContext2D,
     layout: LayoutMetrics,
+    cameraY: number,
     glow: string,
   ): void {
-    // D016 Open-Sky: no top ceiling barrier line; retain subtle lower horizon safety line only
-    const botY = layout.playfield.y + TUNING.PLAYFIELD_FLOOR_Y * layout.worldScale;
+    // D016/D017 Open-Sky: no top ceiling barrier line; retain subtle lower horizon safety line only
+    const botY = layout.playfield.y + (TUNING.PLAYFIELD_FLOOR_Y - cameraY) * layout.worldScale;
     ctx.save();
     ctx.strokeStyle = glow;
     ctx.globalAlpha = 0.22;
@@ -897,12 +928,12 @@ export class RiftlineRenderer {
     const baseWX = Math.max(220, state.traveler.x + 110);
     if (baseWX > 1420) return;
     ctx.save();
-    ctx.strokeStyle = 'rgba(245, 250, 255, 0.24)';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.42)';
     ctx.lineWidth = 2;
     ctx.setLineDash([8, 8]);
     ctx.beginPath();
-    const p1 = worldToScreen(baseWX, 620, state.cameraX, layout);
-    const p2 = worldToScreen(baseWX + 240, 500, state.cameraX, layout);
+    const p1 = worldToScreen(baseWX, 620, state.cameraX, layout, state.cameraY);
+    const p2 = worldToScreen(baseWX + 240, 500, state.cameraX, layout, state.cameraY);
     ctx.moveTo(p1.x, p1.y);
     ctx.lineTo(p2.x, p2.y);
     ctx.stroke();
@@ -1119,13 +1150,13 @@ export class RiftlineRenderer {
 
           const runCount = end - idx;
           const rawLen = runCount + 1;
-          const pStart = worldToScreen(segs[idx].ax, segs[idx].ay, state.cameraX, layout);
+          const pStart = worldToScreen(segs[idx].ax, segs[idx].ay, state.cameraX, layout, state.cameraY);
           const v0 = this.ensureChaikinPt(this.chaikinBufA, 0);
           v0.x = pStart.x;
           v0.y = pStart.y;
           v0.age = segs[idx].age;
           for (let j = 0; j < runCount; j++) {
-            const ps = worldToScreen(segs[idx + j].bx, segs[idx + j].by, state.cameraX, layout);
+            const ps = worldToScreen(segs[idx + j].bx, segs[idx + j].by, state.cameraX, layout, state.cameraY);
             const v = this.ensureChaikinPt(this.chaikinBufA, j + 1);
             v.x = ps.x;
             v.y = ps.y;
@@ -1172,7 +1203,7 @@ export class RiftlineRenderer {
         const runCount = end - idx;
 
         // Populate screen polyline with micro-jitter decimation (>= 8px) before 2-pass Chaikin
-        const firstScreen = worldToScreen(segs[idx].ax, segs[idx].ay, state.cameraX, layout);
+        const firstScreen = worldToScreen(segs[idx].ax, segs[idx].ay, state.cameraX, layout, state.cameraY);
         const rv0 = this.ensureChaikinPt(this.chaikinBufA, 0);
         rv0.x = firstScreen.x;
         rv0.y = firstScreen.y;
@@ -1180,7 +1211,7 @@ export class RiftlineRenderer {
         let filteredLen = 1;
 
         for (let j = 1; j < runCount; j++) {
-          const ps = worldToScreen(segs[idx + j].ax, segs[idx + j].ay, state.cameraX, layout);
+          const ps = worldToScreen(segs[idx + j].ax, segs[idx + j].ay, state.cameraX, layout, state.cameraY);
           const prevKept = this.chaikinBufA[filteredLen - 1];
           if (Math.hypot(ps.x - prevKept.x, ps.y - prevKept.y) >= 8.5) {
             const rv = this.ensureChaikinPt(this.chaikinBufA, filteredLen++);
@@ -1189,7 +1220,7 @@ export class RiftlineRenderer {
             rv.age = (segs[idx + j - 1].age + segs[idx + j].age) * 0.5;
           }
         }
-        const lastScreen = worldToScreen(segs[end - 1].bx, segs[end - 1].by, state.cameraX, layout);
+        const lastScreen = worldToScreen(segs[end - 1].bx, segs[end - 1].by, state.cameraX, layout, state.cameraY);
         const prevKeptEnd = this.chaikinBufA[filteredLen - 1];
         if (
           filteredLen >= 2 &&
@@ -1455,7 +1486,29 @@ export class RiftlineRenderer {
     const shimmerRgb = this.getRgbTuple(palette.ribbonShimmer);
     const coreRgb = this.getRgbTuple(palette.ribbonPrimary);
 
-    // Layer 1: Pure luminous white soft outer bloom (D012 — >= 15:1 contrast, zero rainbow clutter)
+    // Layer 0 (D017): Crisp dark drop-shadow behind pure white ribbon on mid-tone skies (rgba(8,18,32,0.45))
+    ctx.save();
+    ctx.translate(0, 2);
+    this.fillRibbonEnvelope(
+      ctx,
+      this.glowLeftXBuf,
+      this.glowLeftYBuf,
+      this.glowRightXBuf,
+      this.glowRightYBuf,
+      m,
+      0,
+      m - 1,
+      TUNING.RIBBON_DROP_SHADOW_COLOR,
+      1,
+      hasSharpTail,
+      hasSharpHead,
+      2.4,
+      2.7,
+      true,
+    );
+    ctx.restore();
+
+    // Layer 1: Pure luminous white soft outer bloom (D012)
     if (split > 0) {
       const pStart = this.spineBuf[0];
       const pEnd = this.spineBuf[split];
@@ -1713,7 +1766,7 @@ export class RiftlineRenderer {
       if (h.x < state.cameraX - 240 || h.x > state.cameraX + TUNING.WORLD_WIDTH + 240) {
         continue;
       }
-      const pos = worldToScreen(h.x, h.y, state.cameraX, layout);
+      const pos = worldToScreen(h.x, h.y, state.cameraX, layout, state.cameraY);
       const w = h.width * layout.worldScale;
       const ht = h.height * layout.worldScale;
       const kind = h.kind;
@@ -1725,9 +1778,9 @@ export class RiftlineRenderer {
         ctx.rotate(h.angle);
       }
 
-      // Soft ambient dimensional aura blending the obstacle organically into the starry sky
-      ctx.shadowColor = palette.ribbonGlow;
-      ctx.shadowBlur = 13 * pulse;
+      // Soft ambient dimensional aura + crisp dark silhouette body + bright 3u rim
+      ctx.shadowColor = palette.hazardGlow;
+      ctx.shadowBlur = 11 * pulse;
       ctx.fillStyle = palette.hazardFill;
       ctx.strokeStyle = palette.hazardRim;
       ctx.lineWidth = rimPx;
@@ -1740,9 +1793,9 @@ export class RiftlineRenderer {
           const cornerR = Math.min(w, ht) * 0.3;
 
           const bodyGrad = ctx.createLinearGradient(-hw, -hh, hw, hh);
-          bodyGrad.addColorStop(0, palette.bgBottom);
-          bodyGrad.addColorStop(0.5, palette.hazardFill);
-          bodyGrad.addColorStop(1, palette.bgMid2);
+          bodyGrad.addColorStop(0, palette.hazardFill);
+          bodyGrad.addColorStop(0.55, palette.ambientOuter);
+          bodyGrad.addColorStop(1, palette.hazardFill);
           ctx.fillStyle = bodyGrad;
 
           ctx.beginPath();
@@ -1845,9 +1898,9 @@ export class RiftlineRenderer {
           const rad = Math.min(arm * 0.36, 11 * layout.worldScale);
 
           const jellyGrad = ctx.createLinearGradient(-hw, -hh, hw, hh);
-          jellyGrad.addColorStop(0, palette.bgBottom);
-          jellyGrad.addColorStop(0.55, palette.hazardFill);
-          jellyGrad.addColorStop(1, palette.bgMid2);
+          jellyGrad.addColorStop(0, palette.hazardFill);
+          jellyGrad.addColorStop(0.55, palette.ambientOuter);
+          jellyGrad.addColorStop(1, palette.hazardFill);
           ctx.fillStyle = jellyGrad;
 
           ctx.beginPath();
@@ -1953,9 +2006,9 @@ export class RiftlineRenderer {
           ctx.restore();
 
           const orbGrad = ctx.createRadialGradient(-r * 0.25, -r * 0.25, r * 0.1, 0, 0, r);
-          orbGrad.addColorStop(0, palette.bgBottom);
-          orbGrad.addColorStop(0.65, palette.hazardFill);
-          orbGrad.addColorStop(1, palette.bgTop);
+          orbGrad.addColorStop(0, palette.hazardFill);
+          orbGrad.addColorStop(0.65, palette.ambientOuter);
+          orbGrad.addColorStop(1, palette.hazardFill);
           ctx.fillStyle = orbGrad;
           ctx.beginPath();
           ctx.arc(0, 0, r, 0, Math.PI * 2);
@@ -2028,9 +2081,9 @@ export class RiftlineRenderer {
           ctx.restore();
 
           const coreGrad = ctx.createRadialGradient(faceDir * r * 0.25, 0, r * 0.1, 0, 0, r);
-          coreGrad.addColorStop(0, palette.bgMid2);
-          coreGrad.addColorStop(0.58, palette.hazardFill);
-          coreGrad.addColorStop(1, palette.bgTop);
+          coreGrad.addColorStop(0, palette.hazardFill);
+          coreGrad.addColorStop(0.58, palette.ambientOuter);
+          coreGrad.addColorStop(1, palette.hazardFill);
           ctx.fillStyle = coreGrad;
           ctx.beginPath();
           ctx.arc(0, 0, r, 0, Math.PI * 2);
@@ -2063,9 +2116,9 @@ export class RiftlineRenderer {
           const tipY = dir * ht;
 
           const spireGrad = ctx.createLinearGradient(-hw, 0, hw, tipY);
-          spireGrad.addColorStop(0, palette.bgTop);
+          spireGrad.addColorStop(0, palette.ambientOuter);
           spireGrad.addColorStop(0.55, palette.hazardFill);
-          spireGrad.addColorStop(1, palette.bgMid2);
+          spireGrad.addColorStop(1, palette.ambientOuter);
           ctx.fillStyle = spireGrad;
 
           ctx.beginPath();
@@ -2237,9 +2290,9 @@ export class RiftlineRenderer {
           ctx.shadowColor = palette.hazardRim;
           ctx.shadowBlur = 14 * pulse;
           const eGrad = ctx.createRadialGradient(0, 0, liveR * 0.1, 0, 0, liveR);
-          eGrad.addColorStop(0, palette.bgTop);
+          eGrad.addColorStop(0, palette.ambientOuter);
           eGrad.addColorStop(0.7, palette.hazardFill);
-          eGrad.addColorStop(1, palette.bgMid2);
+          eGrad.addColorStop(1, palette.ambientOuter);
           ctx.fillStyle = eGrad;
           ctx.strokeStyle = palette.hazardRim;
           ctx.lineWidth = rimPx;
@@ -2296,13 +2349,13 @@ export class RiftlineRenderer {
 
             const wingGrad = ctx.createLinearGradient(-halfLen, 0, halfLen, 0);
             if (bIdx === 0) {
-              wingGrad.addColorStop(0, palette.bgBottom);
-              wingGrad.addColorStop(0.5, palette.hazardFill);
-              wingGrad.addColorStop(1, palette.bgMid2);
+              wingGrad.addColorStop(0, palette.hazardFill);
+              wingGrad.addColorStop(0.5, palette.ambientOuter);
+              wingGrad.addColorStop(1, palette.hazardFill);
             } else {
-              wingGrad.addColorStop(0, palette.bgMid2);
+              wingGrad.addColorStop(0, palette.ambientOuter);
               wingGrad.addColorStop(0.5, palette.hazardFill);
-              wingGrad.addColorStop(1, palette.bgBottom);
+              wingGrad.addColorStop(1, palette.ambientOuter);
             }
             ctx.fillStyle = wingGrad;
 
@@ -2396,9 +2449,9 @@ export class RiftlineRenderer {
           const tip = halfThick * 0.85;
 
           const pinGrad = ctx.createRadialGradient(0, 0, halfThick * 0.4, 0, 0, halfLen);
-          pinGrad.addColorStop(0, palette.bgBottom);
-          pinGrad.addColorStop(0.55, palette.hazardFill);
-          pinGrad.addColorStop(1, palette.bgMid2);
+          pinGrad.addColorStop(0, palette.hazardFill);
+          pinGrad.addColorStop(0.55, palette.ambientOuter);
+          pinGrad.addColorStop(1, palette.hazardFill);
           ctx.fillStyle = pinGrad;
 
           ctx.beginPath();
@@ -2500,14 +2553,14 @@ export class RiftlineRenderer {
       if (s.x < state.cameraX - 40 || s.x > state.cameraX + TUNING.WORLD_WIDTH + 40) {
         continue;
       }
-      const pos = worldToScreen(s.x, s.y, state.cameraX, layout);
+      const pos = worldToScreen(s.x, s.y, state.cameraX, layout, state.cameraY);
       const r =
         s.radius * layout.worldScale * (0.92 + 0.1 * Math.sin(state.simTimeS * 5 + s.pulsePhase));
       ctx.save();
       ctx.translate(pos.x, pos.y);
       ctx.rotate(state.simTimeS * 1.4 + s.pulsePhase);
-      ctx.shadowColor = palette.shardRim;
-      ctx.shadowBlur = 12;
+      ctx.shadowColor = 'rgba(8, 18, 32, 0.45)';
+      ctx.shadowBlur = 8;
       ctx.fillStyle = palette.shardFill;
       ctx.strokeStyle = palette.shardRim;
       ctx.lineWidth = Math.max(1.5, 2 * layout.worldScale);
@@ -2534,6 +2587,139 @@ export class RiftlineRenderer {
     }
   }
 
+  /**
+   * Original Glowing Crystal Lanterns (D017): faceted floating astral prism housing a tiny glowing Firefly Wisp.
+   */
+  private drawLanterns(
+    ctx: CanvasRenderingContext2D,
+    layout: LayoutMetrics,
+    state: RenderState,
+    palette: RealmPalette,
+  ): void {
+    const lanterns = state.lanterns;
+    if (!lanterns || lanterns.length === 0) return;
+
+    for (const l of lanterns) {
+      if (l.rescued) continue;
+      if (l.x < state.cameraX - 80 || l.x > state.cameraX + TUNING.WORLD_WIDTH + 80) {
+        continue;
+      }
+      const bobY = Math.sin(state.simTimeS * 3.1 + l.pulsePhase) * 6;
+      const pos = worldToScreen(l.x, l.y + bobY, state.cameraX, layout, state.cameraY);
+      const r = l.radius * layout.worldScale;
+      const pulse = 0.8 + 0.2 * Math.sin(state.simTimeS * 5.2 + l.pulsePhase);
+
+      ctx.save();
+      ctx.translate(pos.x, pos.y);
+
+      // Inviting rescue halo beacon
+      ctx.strokeStyle = 'rgba(255, 240, 160, 0.36)';
+      ctx.lineWidth = Math.max(1.2, 1.5 * layout.worldScale);
+      ctx.beginPath();
+      ctx.arc(0, 0, r * (1.45 + 0.14 * pulse), 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Translucent crystal lantern diamond shell with crisp dark-teal rim
+      const shellGrad = ctx.createRadialGradient(0, 0, r * 0.1, 0, 0, r);
+      shellGrad.addColorStop(0, 'rgba(255, 250, 210, 0.55)');
+      shellGrad.addColorStop(0.65, 'rgba(130, 238, 255, 0.24)');
+      shellGrad.addColorStop(1, 'rgba(8, 22, 38, 0.65)');
+      ctx.shadowColor = 'rgba(8, 18, 32, 0.45)';
+      ctx.shadowBlur = 9;
+      ctx.fillStyle = shellGrad;
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = Math.max(1.8, 2.4 * layout.worldScale);
+      ctx.beginPath();
+      ctx.moveTo(0, -r * 1.15);
+      ctx.lineTo(r * 0.88, -r * 0.18);
+      ctx.lineTo(r * 0.68, r * 0.85);
+      ctx.lineTo(0, r * 1.12);
+      ctx.lineTo(-r * 0.68, r * 0.85);
+      ctx.lineTo(-r * 0.88, -r * 0.18);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Inner crystal lattice facets
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = palette.ribbonGlow;
+      ctx.lineWidth = Math.max(1, 1.2 * layout.worldScale);
+      ctx.globalAlpha = 0.65;
+      ctx.beginPath();
+      ctx.moveTo(0, -r * 1.15);
+      ctx.lineTo(0, r * 1.12);
+      ctx.moveTo(-r * 0.88, -r * 0.18);
+      ctx.lineTo(r * 0.88, -r * 0.18);
+      ctx.stroke();
+
+      // Tiny trapped Firefly Wisp glowing inside
+      ctx.globalAlpha = 0.95;
+      ctx.fillStyle = '#FFE885';
+      ctx.beginPath();
+      ctx.arc(0, r * 0.05, Math.max(2.6, r * 0.28 * pulse), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(0, r * 0.05, Math.max(1.4, r * 0.14), 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.restore();
+    }
+  }
+
+  /**
+   * Freed Firefly Wisp Companions orbiting alongside the traveler to the finish curtain (D017).
+   */
+  private drawWisps(
+    ctx: CanvasRenderingContext2D,
+    layout: LayoutMetrics,
+    state: RenderState,
+  ): void {
+    const wisps = state.wisps;
+    if (!wisps || wisps.length === 0) return;
+
+    for (const w of wisps) {
+      const pos = worldToScreen(w.x, w.y, state.cameraX, layout, state.cameraY);
+      const r = 6.5 * layout.worldScale;
+      const flutter = Math.sin(state.simTimeS * 22 + w.orbitPhase) * 0.45;
+
+      ctx.save();
+      ctx.translate(pos.x, pos.y);
+
+      // Soft drop-shadow + halo
+      ctx.fillStyle = TUNING.RIBBON_DROP_SHADOW_COLOR;
+      ctx.beginPath();
+      ctx.arc(0, 1.5, r * 1.45, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Tiny glowing wings
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.82)';
+      for (const side of [-1, 1] as const) {
+        ctx.save();
+        ctx.rotate(side * (0.45 + flutter));
+        ctx.beginPath();
+        ctx.ellipse(side * r * 0.85, -r * 0.35, r * 0.72, r * 0.34, side * 0.35, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Luminous wisp body + core
+      ctx.fillStyle = w.color;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.52, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.restore();
+    }
+  }
+
+  /**
+   * Unmissable Full-Height Dimensional Light Curtain (D017: 100% vertical span, 0% portal-miss, 0.45s prism-burst).
+   */
   private drawPortal(
     ctx: CanvasRenderingContext2D,
     layout: LayoutMetrics,
@@ -2541,52 +2727,67 @@ export class RiftlineRenderer {
     palette: RealmPalette,
   ): void {
     const p = state.portal;
-    if (p.x < state.cameraX - 180 || p.x > state.cameraX + TUNING.WORLD_WIDTH + 180) {
+    if (p.x < state.cameraX - 240 || p.x > state.cameraX + TUNING.WORLD_WIDTH + 240) {
       return;
     }
-    const pos = worldToScreen(p.x, p.y, state.cameraX, layout);
-    const rx = 34 * layout.worldScale;
-    const ry = p.height * 0.5 * layout.worldScale;
+    const { playfield, worldScale } = layout;
+    const pos = worldToScreen(p.x, 0, state.cameraX, layout, state.cameraY);
+    const sx = pos.x;
+    const topY = playfield.y;
+    const fullH = playfield.h;
+    const burst = state.phase === 'warping' ? Math.sin(p.warpProgress * Math.PI) : 0;
+    const curtainHalfW = (52 + burst * 210) * worldScale;
 
     ctx.save();
-    ctx.translate(pos.x, pos.y);
 
-    const grad = ctx.createRadialGradient(0, 0, rx * 0.2, 0, 0, ry * 1.25);
-    grad.addColorStop(0, palette.portalInner);
-    grad.addColorStop(0.45, palette.portalOuter);
-    grad.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = grad;
-    ctx.globalAlpha = 0.58;
+    // Soft full-height prismatic energy veil spanning 100% of vertical sky & stratosphere
+    const veilGrad = ctx.createLinearGradient(sx - curtainHalfW, topY, sx + curtainHalfW, topY);
+    const outerRgb = this.getRgbTuple(palette.portalOuter);
+    veilGrad.addColorStop(0, `rgba(${outerRgb}, 0)`);
+    veilGrad.addColorStop(0.35, `rgba(${outerRgb}, ${(0.24 + burst * 0.32).toFixed(3)})`);
+    veilGrad.addColorStop(0.5, `rgba(255, 255, 255, ${(0.52 + burst * 0.42).toFixed(3)})`);
+    veilGrad.addColorStop(0.65, `rgba(${outerRgb}, ${(0.24 + burst * 0.32).toFixed(3)})`);
+    veilGrad.addColorStop(1, `rgba(${outerRgb}, 0)`);
+    ctx.fillStyle = veilGrad;
+    ctx.fillRect(sx - curtainHalfW, topY, curtainHalfW * 2, fullH);
+
+    // Crisp luminous vertical light beam core (unmissable beacon line)
+    ctx.shadowColor = '#FFFFFF';
+    ctx.shadowBlur = 16 + burst * 22;
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = Math.max(3, (4.5 + burst * 8) * worldScale);
     ctx.beginPath();
-    ctx.ellipse(0, 0, rx * 2.1, ry * 1.25, 0, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.moveTo(sx, topY);
+    ctx.lineTo(sx, topY + fullH);
+    ctx.stroke();
 
-    ctx.globalAlpha = 0.96;
+    // Animated secondary prismatic shimmer threads flanking the finish curtain
+    ctx.shadowBlur = 0;
     ctx.strokeStyle = palette.portalOuter;
-    ctx.lineWidth = Math.max(2, 3.5 * layout.worldScale);
-    ctx.beginPath();
-    ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
-    ctx.stroke();
+    ctx.lineWidth = Math.max(1.5, 2 * worldScale);
+    for (const side of [-1, 1] as const) {
+      ctx.globalAlpha = 0.65;
+      ctx.beginPath();
+      for (let i = 0; i <= 18; i++) {
+        const frac = i / 18;
+        const y = topY + frac * fullH;
+        const wave = Math.sin(frac * 9 - state.simTimeS * 5.2 + side) * 6 * worldScale;
+        const px = sx + side * (14 * worldScale + wave);
+        if (i === 0) ctx.moveTo(px, y);
+        else ctx.lineTo(px, y);
+      }
+      ctx.stroke();
+    }
 
-    ctx.strokeStyle = palette.portalInner;
-    ctx.lineWidth = Math.max(1.5, 2 * layout.worldScale);
-    ctx.setLineDash([12, 10]);
-    ctx.lineDashOffset = -state.simTimeS * 95;
-    ctx.beginPath();
-    ctx.ellipse(0, 0, rx * 0.68, ry * 0.82, 0, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    ctx.fillStyle = palette.portalInner;
-    for (let i = 0; i < 8; i++) {
-      const t = (state.simTimeS * 0.9 + i / 8) % 1;
-      const a = i * 0.8 + state.simTimeS * 2.2;
-      const dist = (1 - t) * rx * 2.4;
-      const mx = Math.cos(a) * dist;
-      const my = Math.sin(a) * dist * (ry / rx) * 0.7;
+    // Rising vertical prism motes along the curtain
+    ctx.fillStyle = '#FFFFFF';
+    for (let i = 0; i < 12; i++) {
+      const t = (state.simTimeS * 0.55 + i / 12) % 1;
+      const my = topY + (1 - t) * fullH;
+      const mx = sx + Math.sin(t * 14 + i * 1.7) * 18 * worldScale;
       ctx.globalAlpha = Math.sin(t * Math.PI) * 0.85;
       ctx.beginPath();
-      ctx.arc(mx, my, Math.max(1.5, 2.8 * layout.worldScale * (1 - t * 0.5)), 0, Math.PI * 2);
+      ctx.arc(mx, my, Math.max(1.5, 2.8 * worldScale), 0, Math.PI * 2);
       ctx.fill();
     }
 
@@ -2609,8 +2810,8 @@ export class RiftlineRenderer {
     ctx.lineCap = 'round';
     for (let i = 1; i < trail.length; i++) {
       const frac = i / trail.length;
-      const a = worldToScreen(trail[i - 1].x, trail[i - 1].y, state.cameraX, layout);
-      const b = worldToScreen(trail[i].x, trail[i].y, state.cameraX, layout);
+      const a = worldToScreen(trail[i - 1].x, trail[i - 1].y, state.cameraX, layout, state.cameraY);
+      const b = worldToScreen(trail[i].x, trail[i].y, state.cameraX, layout, state.cameraY);
       const localBoost = Math.max(boost * 0.7, trail[i].boost);
       ctx.globalAlpha = frac * frac * (0.34 + localBoost * 0.42);
       ctx.strokeStyle = localBoost > 0.18 ? boostColor : palette.travelerRing;
@@ -2629,7 +2830,7 @@ export class RiftlineRenderer {
       const tr = state.traveler;
       const ix = tr.prevX + state.alpha * (tr.x - tr.prevX);
       const iy = tr.prevY + state.alpha * (tr.y - tr.prevY);
-      const pos = worldToScreen(ix, iy, state.cameraX, layout);
+      const pos = worldToScreen(ix, iy, state.cameraX, layout, state.cameraY);
       const r = TUNING.TRAVELER_RADIUS * layout.worldScale;
       ctx.strokeStyle = boostColor;
       ctx.lineWidth = Math.max(1.4, 2.2 * layout.worldScale);
@@ -2660,13 +2861,33 @@ export class RiftlineRenderer {
       state.phase === 'ready'
         ? Math.sin(state.simTimeS * 2.8) * 7 * layout.worldScale
         : 0;
-    const pos = worldToScreen(ix, iy, state.cameraX, layout);
+    const pos = worldToScreen(ix, iy, state.cameraX, layout, state.cameraY);
     pos.y += hoverOffsetPx;
     const r = TUNING.TRAVELER_RADIUS * layout.worldScale;
     const boost = state.particles.boostGlow;
 
     ctx.save();
     ctx.translate(pos.x, pos.y);
+
+    // 54u Magnetic Shard Pickup Halo Pulse (continuous subtle glow in Bonus Rift, reactive pulse on pickup)
+    const haloPulse = state.pickupHaloPulse ?? 0;
+    if ((state.isBonusRift && state.phase === 'playing') || haloPulse > 0.02) {
+      const magR = TUNING.SHARD_MAGNET_RADIUS_U * layout.worldScale;
+      const haloAlpha = state.isBonusRift ? 0.24 + haloPulse * 0.36 : haloPulse * 0.44;
+      ctx.save();
+      ctx.strokeStyle = palette.shardRim;
+      ctx.fillStyle = palette.shardFill;
+      ctx.globalAlpha = haloAlpha * 0.14;
+      ctx.beginPath();
+      ctx.arc(0, 0, magR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = haloAlpha;
+      ctx.lineWidth = Math.max(1.4, 2 * layout.worldScale);
+      ctx.beginPath();
+      ctx.arc(0, 0, magR * (0.94 + 0.06 * haloPulse), 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
 
     if (state.phase === 'ready') {
       const auraPulse = 0.5 + 0.5 * Math.sin(state.simTimeS * 3.2);
@@ -2686,9 +2907,18 @@ export class RiftlineRenderer {
       ctx.rotate(-tr.squashNormalAngle);
     }
 
+    // Crisp dark drop-shadow ring (D017: rgba(8,18,32,0.45)) behind Astral Ring / skins on mid-tone skies
+    ctx.save();
+    ctx.strokeStyle = TUNING.RIBBON_DROP_SHADOW_COLOR;
+    ctx.lineWidth = Math.max(4.4, r * 0.52);
+    ctx.beginPath();
+    ctx.arc(0, 1.5, r * 0.82, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+
     const boostRing = palette.hazardAccent;
-    ctx.shadowColor = boost > 0.2 ? boostRing : palette.travelerRing;
-    ctx.shadowBlur = 14 + boost * 10;
+    ctx.shadowColor = TUNING.RIBBON_DROP_SHADOW_COLOR;
+    ctx.shadowBlur = 8 + boost * 6;
 
     switch (state.equippedSkin) {
       case 'cosmic_donut': {
@@ -2870,7 +3100,7 @@ export class RiftlineRenderer {
       if (!r.active) continue;
       const t = r.age / r.maxAge;
       const ease = 1 - (1 - t) * (1 - t);
-      const pos = worldToScreen(r.x, r.y, state.cameraX, layout);
+      const pos = worldToScreen(r.x, r.y, state.cameraX, layout, state.cameraY);
       const radius = (r.startR + (r.endR - r.startR) * ease) * layout.worldScale;
       ctx.globalAlpha = (1 - t) * 0.85;
       ctx.strokeStyle = r.color;
@@ -2884,7 +3114,7 @@ export class RiftlineRenderer {
       if (!p.active || p.space !== 'world') continue;
       const t = p.age / p.maxAge;
       const alpha = Math.max(0, 1 - t);
-      const pos = worldToScreen(p.x, p.y, state.cameraX, layout);
+      const pos = worldToScreen(p.x, p.y, state.cameraX, layout, state.cameraY);
       const sz = p.size * layout.worldScale * (1 - t * 0.45);
       ctx.save();
       ctx.translate(pos.x, pos.y);
@@ -2918,7 +3148,7 @@ export class RiftlineRenderer {
         const env = t < 0.16 ? t / 0.16 : 1 - (t - 0.16) / 0.84;
         const twinkle = 0.55 + 0.45 * Math.sin(state.simTimeS * 8 + sd.twinklePhase);
         const alpha = Math.max(0, env * twinkle * 0.92);
-        const pos = worldToScreen(sd.x, sd.y, state.cameraX, layout);
+        const pos = worldToScreen(sd.x, sd.y, state.cameraX, layout, state.cameraY);
         const sz = sd.size * layout.worldScale * (0.75 + 0.25 * (1 - t));
 
         if (this.sprites) {
@@ -2980,7 +3210,7 @@ export class RiftlineRenderer {
       const t = f.age / f.maxAge;
       const pop = t < 0.2 ? 0.7 + (t / 0.2) * 0.4 : 1.1 - (t - 0.2) * 0.12;
       const alpha = Math.max(0, 1 - Math.pow(t, 1.8));
-      const pos = worldToScreen(f.x, f.y, state.cameraX, layout);
+      const pos = worldToScreen(f.x, f.y, state.cameraX, layout, state.cameraY);
       ctx.save();
       ctx.translate(pos.x, pos.y);
       ctx.scale(pop, pop);
@@ -3039,7 +3269,7 @@ export class RiftlineRenderer {
   ): void {
     const echo = state.cursorEcho;
     if (!echo) return;
-    const pos = worldToScreen(echo.worldX, echo.worldY, state.cameraX, layout);
+    const pos = worldToScreen(echo.worldX, echo.worldY, state.cameraX, layout, state.cameraY);
     const r = Math.max(5, (echo.drawing ? 10 : 13) * layout.worldScale);
 
     ctx.save();
@@ -3109,7 +3339,10 @@ export class RiftlineRenderer {
 
       const urgency = Math.max(0, Math.min(1, 1 - distAhead / maxWindow));
       const sx = layout.playfield.x + layout.playfield.w - 16;
-      const sy = Math.max(minSy, Math.min(maxSy, layout.playfield.y + visualY * layout.worldScale));
+      const sy = Math.max(
+        minSy,
+        Math.min(maxSy, layout.playfield.y + (visualY - state.cameraY) * layout.worldScale),
+      );
       const sz = 7.5 + urgency * 6;
       const flash = 0.68 + 0.32 * Math.sin(state.simTimeS * 16);
 
@@ -3157,7 +3390,8 @@ export class RiftlineRenderer {
     const tr = state.traveler;
     const ix = tr.prevX + state.alpha * (tr.x - tr.prevX);
     const iy = tr.prevY + state.alpha * (tr.y - tr.prevY);
-    if (iy >= 0) return;
+    const screenPt = worldToScreen(ix, iy, state.cameraX, layout, state.cameraY);
+    if (screenPt.y >= layout.playfield.y + 8) return;
 
     const alt = Math.max(0, Math.min(1, -iy / Math.abs(TUNING.OPEN_SKY_MAX_Y)));
     const rawSx = layout.playfield.x + (ix - state.cameraX) * layout.worldScale;
@@ -3421,12 +3655,12 @@ export class RiftlineRenderer {
     ctx.rect(padSlot.x, padSlot.y, padSlot.w, padSlot.h);
     ctx.clip();
 
-    // Translucent outer pad shelf
+    // Translucent outer pad shelf & deck kept deep dark for crisp ink contrast under mid-tone skies
     const outerRgb = this.getRgbTuple(palette.ambientOuter);
-    const topRgb = this.getRgbTuple(palette.bgTop);
-    const botRgb = this.getRgbTuple(palette.bgBottom);
+    const fillRgb = this.getRgbTuple(palette.hazardFill);
+    const topRgb = this.getRgbTuple(palette.peakTop);
     const glowRgb = this.getRgbTuple(palette.ribbonGlow);
-    ctx.fillStyle = `rgba(${outerRgb}, 0.86)`;
+    ctx.fillStyle = `rgba(${outerRgb}, 0.92)`;
     ctx.fillRect(padSlot.x, padSlot.y, padSlot.w, padSlot.h);
 
     // Bold dimensional horizon bar separating playfield from bottom drawing pad
@@ -3437,11 +3671,11 @@ export class RiftlineRenderer {
       const hx = stageRect.x;
       const hw = stageRect.w;
 
-      ctx.fillStyle = palette.bgBottom;
+      ctx.fillStyle = palette.peakTop;
       ctx.fillRect(hx, padSlot.y, hw, barH);
       ctx.fillStyle = palette.ribbonGlow;
       ctx.fillRect(hx, padSlot.y, hw, 1.5);
-      ctx.fillStyle = palette.bgTop;
+      ctx.fillStyle = palette.ambientOuter;
       ctx.fillRect(hx, padSlot.y + barH - 1.5, hw, 1.5);
     } else {
       ctx.strokeStyle = palette.ribbonGlow;
@@ -3451,15 +3685,15 @@ export class RiftlineRenderer {
       ctx.globalAlpha = 1;
     }
 
-    // Rounded translucent midnight glass pad frame
+    // Rounded translucent deep twilight glass pad frame
     const padFill = ctx.createLinearGradient(
       padActive.x,
       padActive.y,
       padActive.x,
       padActive.y + padActive.h,
     );
-    padFill.addColorStop(0, `rgba(${botRgb}, 0.78)`);
-    padFill.addColorStop(1, `rgba(${topRgb}, 0.88)`);
+    padFill.addColorStop(0, `rgba(${topRgb}, 0.86)`);
+    padFill.addColorStop(1, `rgba(${fillRgb}, 0.94)`);
     ctx.fillStyle = padFill;
     ctx.strokeStyle = `rgba(${glowRgb}, 0.44)`;
     ctx.lineWidth = 1.5;

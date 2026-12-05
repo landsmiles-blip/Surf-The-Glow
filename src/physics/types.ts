@@ -103,8 +103,10 @@ export interface Hazard {
   /** Optional trigger X where horizontal projectiles launch toward meetX */
   launchTriggerX?: number;
   launched?: boolean;
-  /** Ceiling vs floor anchor orientation for stalactites/pendulums */
+  /** Anchor orientation for stalactites/pendulums */
   anchorTop?: boolean;
+  /** Optional upper-stratosphere sentinel layer (D017 anti-cheese) */
+  highAltitude?: boolean;
   /** Fairness telegraph & H3′ telemetry */
   telegraphShownAtMs: number | null;
   firstVisibleAtMs: number | null;
@@ -118,6 +120,27 @@ export interface ResonanceShard {
   radius: number;
   collected: boolean;
   pulsePhase: number;
+}
+
+export interface CrystalLantern {
+  id: string;
+  x: number;
+  y: number;
+  radius: number;
+  rescued: boolean;
+  pulsePhase: number;
+  pocket: 'high' | 'low';
+}
+
+export interface FireflyWisp {
+  id: string;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  orbitPhase: number;
+  slotIndex: number;
+  color: string;
 }
 
 export interface PortalState {
@@ -143,6 +166,7 @@ export interface StepResult {
   contact: ContactEvent | null;
   hitHazard: Hazard | null;
   collectedShards: ResonanceShard[];
+  rescuedLanterns: CrystalLantern[];
   enteredPortal: boolean;
   boundaryDeath: 'ceiling' | 'floor' | null;
 }

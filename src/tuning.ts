@@ -44,6 +44,7 @@ export interface RealmPalette {
   bgMid2: string;
   bgBottom: string;
   ambientOuter: string;
+  cloudTint: string;
   peakTop: string;
   peakBot: string;
   wispRgb: string;
@@ -65,7 +66,7 @@ export interface RealmPalette {
 }
 
 export const TUNING = {
-  // World & Units (C1.6, C2.1, D016)
+  // World & Units (C1.6, C2.1, D016, D017)
   WORLD_WIDTH: 720,
   WORLD_HEIGHT: 1000,
   TRAVELER_VIEWPORT_X: 200, // ~1.82s look-ahead at BASE_VX = 285
@@ -73,13 +74,11 @@ export const TUNING = {
   LEVEL_LENGTH_M: 600, // Baseline reference length (levels vary 550m–800m on Sawtooth curve)
   LEVEL_LENGTH_MIN_M: 550,
   LEVEL_LENGTH_MAX_M: 800,
-  BONUS_RIFT_LENGTH_M: 450, // Zero-death tension-release shard tunnel
+  BONUS_RIFT_LENGTH_M: 450, // Zero-death tension-release 3-row shard corridor
   BONUS_RIFT_INTERVAL: 3, // Every 3rd level (L3, L6, L9, L12, L15, L18, L21...)
   RUNWAY_SAFE_M: 52, // Crisp ~1.8s action runway after first touch on L2+ (D017)
   ONBOARDING_SAFE_M: 75, // Level 1 ~2.6s onboarding zone (0–75m)
-  PORTAL_HEIGHT: 260,
-  PORTAL_PULL_RADIUS: 65,
-  PORTAL_WARP_DURATION_S: 0.6,
+  PORTAL_WARP_DURATION_S: 0.45, // Unmissable full-height Light Curtain 0.45s prism-burst (D017)
 
   // Physics (C1 — D007 constant across all Dimensions, D017 Draw-The-Line Throw-and-Catch + Speed Rush)
   FIXED_DT: 1 / 120,
@@ -94,9 +93,12 @@ export const TUNING = {
   VX_CRUISE_STIFFNESS: 0.90, // Preserve downhill & surf momentum bursts
   GRAVITY: 480, // Floaty readable air-throw parabola (D017)
   MAX_SPEED: 1400, // |v| <= 1400 u/s
-  OPEN_SKY_MAX_Y: -220, // Soft-return open-sky altitude limit above top edge (D016/D017)
-  OPEN_SKY_RETURN_GRAVITY: 1450, // Buoyant progressive return pull when y < 0
-  OPEN_SKY_UPWARD_DAMP: 1.8, // Gentle upward damping above y = 0 for soaring hang-time
+  OPEN_SKY_MAX_Y: -1200, // Vertical open-sky stratosphere ceiling (D017)
+  OPEN_SKY_RETURN_GRAVITY: 1400, // Gentle progressive soft return gravity above y = 0 (D017)
+  OPEN_SKY_UPWARD_DAMP: 1.4, // Buoyant hang-time in upper sky before returning
+  CAMERA_VERTICAL_TRIGGER_Y: 260, // Smooth vertical camera pan when traveler climbs above y = 260u (D017)
+  CAMERA_VERTICAL_MAX_UP_Y: -1200, // Tracks upward into starry stratosphere (D017)
+  CAMERA_VERTICAL_SMOOTH_RATE: 6.5, // Exponential vertical camera tracking rate (1/s)
   RIBBON_RESTITUTION: 0.28, // Cushioned catch (no unwanted pogo); throws come from flicks/ramps (H2′ safe)
   RESTITUTION_SPEED_THRESHOLD: 60,
   RIBBON_WHIP_TRANSFER_K: 0.56,
@@ -110,19 +112,25 @@ export const TUNING = {
   RIBBON_SNAKE_MAX_ARC_U: 320, // Agile responsive Draw-The-Line snake ribbon
   MIN_SEGMENT_DIST: 10, // u
   SPAWN_CLEAR_MARGIN: 2,
-  PLAYFIELD_CEILING_Y: 26, // Reference upper playfield frame margin (non-lethal under D016)
+  PLAYFIELD_CEILING_Y: 26, // Nominal corridor bound for D(L) / UI headroom (no hard collision under D017)
   PLAYFIELD_FLOOR_Y: 982,
 
-  // Hazard & Collectible Geometry Ratios (Single Source of Truth for Solver + Renderer)
+  // Hazard, Magnetic Shard & Companion Geometry Ratios (Single Source of Truth — D017)
   L_SHARD_ARM_RATIO: 0.44,
   ORB_RADIUS_RATIO: 0.46,
   TWIN_PETAL_HALF_ANGLE_RAD: Math.PI / 6,
   STALACTITE_TIP_WIDTH_RATIO: 0.52,
-  PENDULUM_ROD_HALF_WIDTH_U: 5,
+  PENDULUM_ROD_HALF_WIDTH_U: 4,
   HAZARD_HITBOX_FORGIVENESS_U: 2,
   SHARD_RADIUS_U: 14,
+  SHARD_MAGNET_RADIUS_U: 54, // ~3.18x ball radius magnetic vacuum (D017)
+  LANTERN_RADIUS_U: 20, // Crystal Lantern glowing silhouette radius (D017)
+  LANTERN_PICKUP_RADIUS_U: 44, // Touch/rescue pickup radius for Crystal Lanterns
+  WISP_BONUS_SHARDS: 5, // Bonus shards awarded per rescued Firefly Wisp companion
+  COMPACT_HAZARD_MIN_U: 60, // ~1.8x ball diameter compact floating hazard floor
+  COMPACT_HAZARD_MAX_U: 88, // ~2.6x ball diameter compact floating hazard ceiling
 
-  // Difficulty Formula D(L) & Open-Sky Constants (Locked D014 / D015 / D016)
+  // Difficulty Formula D(L) & Open-Sky Constants (Locked D014–D017)
   HANDCRAFTED_LEVEL_COUNT: 20,
   DIFFICULTY_TRAVELER_DIAMETER_U: 36, // Locked formula denominator constant
   MIN_CLEARANCE_RATIO: 3.2, // >= 3.2x (115.2u min vertical corridor)
@@ -133,9 +141,12 @@ export const TUNING = {
   DIFFICULTY_SLOPE_MIN: 0.10,
   DIFFICULTY_SLOPE_MAX: 0.65,
   DIFFICULTY_ENCOUNTER_CLUSTER_U: 120,
-  OPEN_SKY_MIN_FRAME_PCT: 0.80, // >= 80% open sky per 720x1000 frame (D016)
-  OPEN_SKY_MIN_LEVEL_PCT: 0.85, // >= 85% open sky across full level (D016)
-  MAX_SIGNATURE_SETPIECES_PER_LEVEL: 2, // Strict 1-2 large set-piece cap (D016)
+  OPEN_SKY_MIN_FRAME_PCT: 0.85, // >= 85% open sky per 720x1000 frame (D017)
+  OPEN_SKY_MIN_LEVEL_PCT: 0.85, // >= 85% open sky across full level (D017)
+  MAX_SIGNATURE_SETPIECES_PER_LEVEL: 1, // Strict <= 1 medium floating set-piece per level (D017)
+  RIBBON_DROP_SHADOW_COLOR: 'rgba(8, 18, 32, 0.45)', // Crisp mid-tone separation (D017)
+  MIDTONE_SKY_L_MIN: 0.10, // Repeals L <= 0.034 (D017)
+  MIDTONE_SKY_L_MAX: 0.24,
 
   // Visual Juice (D008)
   SQUASH_MAX: 0.14,
@@ -362,218 +373,220 @@ export const BONUS_RIFT_AUDIO: DimensionAudioSpec = {
 
 /**
  * 20 Distinct Atmospheric Realms (4 Kishōtenketsu sub-realms per Dimension).
- * Every sky gradient stop & hazardFill satisfies WCAG L <= 0.034 (CR(#FFFFFF) >= 12.5:1),
- * and every hazardRim satisfies CR >= 4.5:1 against all sky stops and hazardFill.
+ * D017 Mid-Tone Skies (repeals L <= 0.034):
+ *  - Every sky stop satisfies WCAG relative luminance L in [0.10, 0.24].
+ *  - Paired with rgba(8, 18, 32, 0.45) drop-shadow behind the white snake ribbon & Astral Ring (CR >= 7.0:1).
+ *  - Dark silhouette hazardFill (L <= 0.018) + high-luminance 3u hazardRim (CR >= 3.0:1 vs sky & >= 12.0:1 vs fill).
  */
 export const REALMS: readonly RealmPalette[] = [
-  // ================= DIMENSION 1: AETHER MIST (L1-4) =================
+  // ================= DIMENSION 1: AETHER MIST — Luminous Ocean-Teal & Soft White Clouds (L1-4) =================
   {
     levelId: 1, dimensionId: 1, stage: 1,
-    name: 'Aether Mist', subtitle: 'Twilight Currents',
-    bgTop: '#040C1A', bgMid1: '#07172C', bgMid2: '#0A1E36', bgBottom: '#0C253D', ambientOuter: '#020711',
-    peakTop: '#061528', peakBot: '#0B223B', wispRgb: '52, 174, 224', deckRgb: '24, 86, 138',
-    ribbonPrimary: '#FFFFFF', ribbonGlow: '#78E4FF', ribbonShimmer: '#EAF6FF',
-    travelerCore: '#FFFFFF', travelerRing: '#9CEBFF',
-    hazardFill: '#0B1F3B', hazardRim: '#FFB085', hazardAccent: '#78E4FF', hazardGlow: 'rgba(116, 224, 255, 0.34)',
-    shardFill: '#FFF5D1', shardRim: '#52D8FF', portalOuter: '#52D8FF', portalInner: '#FFF5D1', telegraphColor: '#FFB085',
+    name: 'Aether Mist', subtitle: 'Daylight Currents',
+    bgTop: '#24677C', bgMid1: '#2D7487', bgMid2: '#378091', bgBottom: '#438B9D', ambientOuter: '#061422', cloudTint: '#F4FDFF',
+    peakTop: '#1D4D60', peakBot: '#296778', wispRgb: '214, 248, 255', deckRgb: '234, 250, 255',
+    ribbonPrimary: '#FFFFFF', ribbonGlow: '#BCEFFF', ribbonShimmer: '#F2FCFF',
+    travelerCore: '#FFFFFF', travelerRing: '#BCEFFF',
+    hazardFill: '#081829', hazardRim: '#FFF4C2', hazardAccent: '#78E4FF', hazardGlow: 'rgba(116, 224, 255, 0.36)',
+    shardFill: '#FFF8D6', shardRim: '#1E88A8', portalOuter: '#9CEBFF', portalInner: '#FFFFFF', telegraphColor: '#FFE08A',
   },
   {
     levelId: 2, dimensionId: 1, stage: 2,
-    name: 'Abyssal Teal', subtitle: 'Moonlit Tide',
-    bgTop: '#031018', bgMid1: '#061B26', bgMid2: '#082530', bgBottom: '#0B2F39', ambientOuter: '#02090F',
-    peakTop: '#04171F', peakBot: '#092A33', wispRgb: '58, 212, 198', deckRgb: '18, 102, 104',
-    ribbonPrimary: '#FFFFFF', ribbonGlow: '#70FFE0', ribbonShimmer: '#E6FFF9',
-    travelerCore: '#FFFFFF', travelerRing: '#7FFFE4',
-    hazardFill: '#08242C', hazardRim: '#FFC178', hazardAccent: '#70FFE0', hazardGlow: 'rgba(112, 255, 224, 0.32)',
-    shardFill: '#FFF4C8', shardRim: '#62F5D8', portalOuter: '#62F5D8', portalInner: '#FFF6D8', telegraphColor: '#FFC178',
+    name: 'Abyssal Teal', subtitle: 'Seafoam Drift',
+    bgTop: '#20696C', bgMid1: '#297677', bgMid2: '#328382', bgBottom: '#3E8E8C', ambientOuter: '#051519', cloudTint: '#F2FFFC',
+    peakTop: '#1A5153', peakBot: '#25696A', wispRgb: '214, 255, 245', deckRgb: '232, 255, 249',
+    ribbonPrimary: '#FFFFFF', ribbonGlow: '#B4FFEC', ribbonShimmer: '#EEFFF9',
+    travelerCore: '#FFFFFF', travelerRing: '#B4FFEC',
+    hazardFill: '#071B20', hazardRim: '#FFF1C6', hazardAccent: '#70FFE0', hazardGlow: 'rgba(112, 255, 224, 0.34)',
+    shardFill: '#FFF7CE', shardRim: '#1B8C84', portalOuter: '#98FFE7', portalInner: '#FFFFFF', telegraphColor: '#FFD68A',
   },
   {
     levelId: 3, dimensionId: 1, stage: 3,
-    name: 'Aurora Fjord', subtitle: 'Boreal Drift',
-    bgTop: '#041214', bgMid1: '#071D20', bgMid2: '#0B262B', bgBottom: '#0E2E35', ambientOuter: '#020A0C',
-    peakTop: '#05191C', peakBot: '#0B282E', wispRgb: '92, 232, 178', deckRgb: '22, 98, 92',
-    ribbonPrimary: '#FFFFFF', ribbonGlow: '#82FFBE', ribbonShimmer: '#EBFFF4',
-    travelerCore: '#FFFFFF', travelerRing: '#9EFFCD',
-    hazardFill: '#0A2528', hazardRim: '#FF988A', hazardAccent: '#82FFBE', hazardGlow: 'rgba(130, 255, 190, 0.32)',
-    shardFill: '#FFF7CE', shardRim: '#78FFBA', portalOuter: '#78FFBA', portalInner: '#FFF8DB', telegraphColor: '#FF988A',
+    name: 'Aurora Fjord', subtitle: 'Lagoon Breeze',
+    bgTop: '#256A5D', bgMid1: '#2D776A', bgMid2: '#368474', bgBottom: '#408E7F', ambientOuter: '#051412', cloudTint: '#F3FFF9',
+    peakTop: '#1B4E44', peakBot: '#26685C', wispRgb: '216, 255, 236', deckRgb: '234, 255, 245',
+    ribbonPrimary: '#FFFFFF', ribbonGlow: '#BDFFDA', ribbonShimmer: '#F0FFF6',
+    travelerCore: '#FFFFFF', travelerRing: '#BDFFDA',
+    hazardFill: '#081B18', hazardRim: '#FFEDE6', hazardAccent: '#82FFBE', hazardGlow: 'rgba(130, 255, 190, 0.34)',
+    shardFill: '#FFF9D4', shardRim: '#1E8A6E', portalOuter: '#A4FFD0', portalInner: '#FFFFFF', telegraphColor: '#FFC4B4',
   },
   {
     levelId: 4, dimensionId: 1, stage: 4,
-    name: 'Midnight Lagoon', subtitle: 'Cobalt Tempest',
-    bgTop: '#04091E', bgMid1: '#081232', bgMid2: '#0C1A42', bgBottom: '#10224E', ambientOuter: '#020512',
-    peakTop: '#060F29', peakBot: '#0D1E46', wispRgb: '96, 172, 255', deckRgb: '28, 72, 152',
-    ribbonPrimary: '#FFFFFF', ribbonGlow: '#8AC4FF', ribbonShimmer: '#EEF5FF',
-    travelerCore: '#FFFFFF', travelerRing: '#A6D2FF',
-    hazardFill: '#0C183D', hazardRim: '#FFBA7A', hazardAccent: '#8AC4FF', hazardGlow: 'rgba(138, 196, 255, 0.34)',
-    shardFill: '#FFF5CC', shardRim: '#7CC0FF', portalOuter: '#7CC0FF', portalInner: '#FFF6D6', telegraphColor: '#FFBA7A',
+    name: 'Midnight Lagoon', subtitle: 'Cerulean Surf',
+    bgTop: '#2E648E', bgMid1: '#37709A', bgMid2: '#417CA4', bgBottom: '#4C89AD', ambientOuter: '#061120', cloudTint: '#F2F9FF',
+    peakTop: '#204564', peakBot: '#2D5E82', wispRgb: '220, 238, 255', deckRgb: '236, 246, 255',
+    ribbonPrimary: '#FFFFFF', ribbonGlow: '#C4E2FF', ribbonShimmer: '#F2F8FF',
+    travelerCore: '#FFFFFF', travelerRing: '#C4E2FF',
+    hazardFill: '#091529', hazardRim: '#FFF0C2', hazardAccent: '#8AC4FF', hazardGlow: 'rgba(138, 196, 255, 0.36)',
+    shardFill: '#FFF7CE', shardRim: '#246EA8', portalOuter: '#AEE0FF', portalInner: '#FFFFFF', telegraphColor: '#FFD791',
   },
 
-  // ================= DIMENSION 2: VELVET PRISM (L5-8) =================
+  // ================= DIMENSION 2: VELVET PRISM — Pastel Lavender Dusk (L5-8) =================
   {
     levelId: 5, dimensionId: 2, stage: 1,
-    name: 'Velvet Prism', subtitle: 'Astral Lattice',
-    bgTop: '#0C061C', bgMid1: '#13092A', bgMid2: '#1B0D38', bgBottom: '#231144', ambientOuter: '#060311',
-    peakTop: '#100722', peakBot: '#1D0E3A', wispRgb: '166, 98, 230', deckRgb: '92, 44, 154',
-    ribbonPrimary: '#FFFFFF', ribbonGlow: '#E6A8FF', ribbonShimmer: '#F5ECFF',
-    travelerCore: '#FFFFFF', travelerRing: '#E6A8FF',
-    hazardFill: '#1C0D38', hazardRim: '#FF80B5', hazardAccent: '#E6A8FF', hazardGlow: 'rgba(230, 168, 255, 0.36)',
-    shardFill: '#FFF4C2', shardRim: '#E6A8FF', portalOuter: '#E6A8FF', portalInner: '#FFF8E2', telegraphColor: '#FF80B5',
+    name: 'Velvet Prism', subtitle: 'Lavender Dusk',
+    bgTop: '#6055A0', bgMid1: '#6C61AC', bgMid2: '#796DB6', bgBottom: '#8379BE', ambientOuter: '#0B071C', cloudTint: '#F8F3FF',
+    peakTop: '#383160', peakBot: '#4C437A', wispRgb: '238, 224, 255', deckRgb: '246, 238, 255',
+    ribbonPrimary: '#FFFFFF', ribbonGlow: '#ECCFFF', ribbonShimmer: '#FBF4FF',
+    travelerCore: '#FFFFFF', travelerRing: '#ECCFFF',
+    hazardFill: '#120A26', hazardRim: '#FFF2C8', hazardAccent: '#E6A8FF', hazardGlow: 'rgba(230, 168, 255, 0.36)',
+    shardFill: '#FFF6CE', shardRim: '#7548B8', portalOuter: '#F0D0FF', portalInner: '#FFFFFF', telegraphColor: '#FFE08E',
   },
   {
     levelId: 6, dimensionId: 2, stage: 2,
-    name: 'Orchid Eclipse', subtitle: 'Amethyst Mirror',
-    bgTop: '#14051A', bgMid1: '#1E0826', bgMid2: '#290D33', bgBottom: '#33113E', ambientOuter: '#0B020F',
-    peakTop: '#18061F', peakBot: '#2B0E35', wispRgb: '214, 96, 208', deckRgb: '116, 38, 128',
-    ribbonPrimary: '#FFFFFF', ribbonGlow: '#FFA6FA', ribbonShimmer: '#FFEFFF',
-    travelerCore: '#FFFFFF', travelerRing: '#FFB5FB',
-    hazardFill: '#240B2E', hazardRim: '#FFE082', hazardAccent: '#FFA6FA', hazardGlow: 'rgba(255, 166, 250, 0.34)',
-    shardFill: '#FFF7D0', shardRim: '#FF9BF5', portalOuter: '#FF9BF5', portalInner: '#FFF9E0', telegraphColor: '#FFE082',
+    name: 'Orchid Eclipse', subtitle: 'Lilac Mist',
+    bgTop: '#774E96', bgMid1: '#835AA3', bgMid2: '#8F67AC', bgBottom: '#9A72B5', ambientOuter: '#10061B', cloudTint: '#FDF2FF',
+    peakTop: '#462D5A', peakBot: '#5E3E75', wispRgb: '250, 224, 255', deckRgb: '252, 238, 255',
+    ribbonPrimary: '#FFFFFF', ribbonGlow: '#FFCDFC', ribbonShimmer: '#FFF4FF',
+    travelerCore: '#FFFFFF', travelerRing: '#FFCDFC',
+    hazardFill: '#160922', hazardRim: '#FFF4C4', hazardAccent: '#FFA6FA', hazardGlow: 'rgba(255, 166, 250, 0.36)',
+    shardFill: '#FFF8D4', shardRim: '#9C46A6', portalOuter: '#FFD4FD', portalInner: '#FFFFFF', telegraphColor: '#FFE68C',
   },
   {
     levelId: 7, dimensionId: 2, stage: 3,
-    name: 'Ultraviolet Loom', subtitle: 'Indigo Spinners',
-    bgTop: '#080620', bgMid1: '#100B32', bgMid2: '#171144', bgBottom: '#1E1652', ambientOuter: '#040314',
-    peakTop: '#0C0829', peakBot: '#181247', wispRgb: '132, 118, 255', deckRgb: '64, 52, 168',
-    ribbonPrimary: '#FFFFFF', ribbonGlow: '#B8B0FF', ribbonShimmer: '#F1EFFF',
-    travelerCore: '#FFFFFF', travelerRing: '#C8C2FF',
-    hazardFill: '#14103E', hazardRim: '#7FFFD4', hazardAccent: '#B8B0FF', hazardGlow: 'rgba(184, 176, 255, 0.36)',
-    shardFill: '#FFF5C4', shardRim: '#A89EFF', portalOuter: '#A89EFF', portalInner: '#FFF8DC', telegraphColor: '#7FFFD4',
+    name: 'Ultraviolet Loom', subtitle: 'Periwinkle Loom',
+    bgTop: '#5259A2', bgMid1: '#5F66AD', bgMid2: '#6B72B6', bgBottom: '#767DBC', ambientOuter: '#08091C', cloudTint: '#F3F5FF',
+    peakTop: '#313564', peakBot: '#444982', wispRgb: '226, 232, 255', deckRgb: '240, 243, 255',
+    ribbonPrimary: '#FFFFFF', ribbonGlow: '#D2D8FF', ribbonShimmer: '#F4F6FF',
+    travelerCore: '#FFFFFF', travelerRing: '#D2D8FF',
+    hazardFill: '#0E1028', hazardRim: '#D8FFF4', hazardAccent: '#B8B0FF', hazardGlow: 'rgba(184, 176, 255, 0.36)',
+    shardFill: '#FFF6CE', shardRim: '#5858B8', portalOuter: '#D0D6FF', portalInner: '#FFFFFF', telegraphColor: '#B5FFE8',
   },
   {
     levelId: 8, dimensionId: 2, stage: 4,
-    name: 'Magenta Lattice', subtitle: 'Royal Vortex',
-    bgTop: '#1A0416', bgMid1: '#260721', bgMid2: '#330B2D', bgBottom: '#3E0F36', ambientOuter: '#0E020C',
-    peakTop: '#1F051A', peakBot: '#340B2D', wispRgb: '238, 92, 178', deckRgb: '132, 34, 102',
-    ribbonPrimary: '#FFFFFF', ribbonGlow: '#FF9ED8', ribbonShimmer: '#FFEEF8',
-    travelerCore: '#FFFFFF', travelerRing: '#FFB5E1',
-    hazardFill: '#2C0A26', hazardRim: '#98F5FF', hazardAccent: '#FF9ED8', hazardGlow: 'rgba(255, 158, 216, 0.36)',
-    shardFill: '#FFF7CE', shardRim: '#FF8FD2', portalOuter: '#FF8FD2', portalInner: '#FFF9E0', telegraphColor: '#98F5FF',
+    name: 'Magenta Lattice', subtitle: 'Rose-Violet Haze',
+    bgTop: '#854A85', bgMid1: '#925691', bgMid2: '#9D639A', bgBottom: '#A76EA5', ambientOuter: '#130616', cloudTint: '#FFF2FA',
+    peakTop: '#4E2A4E', peakBot: '#683B67', wispRgb: '255, 224, 245', deckRgb: '255, 238, 249',
+    ribbonPrimary: '#FFFFFF', ribbonGlow: '#FFD1EE', ribbonShimmer: '#FFF5FB',
+    travelerCore: '#FFFFFF', travelerRing: '#FFD1EE',
+    hazardFill: '#1B091D', hazardRim: '#DCF9FF', hazardAccent: '#FF9ED8', hazardGlow: 'rgba(255, 158, 216, 0.36)',
+    shardFill: '#FFF7CE', shardRim: '#A8428A', portalOuter: '#FFD4EF', portalInner: '#FFFFFF', telegraphColor: '#C2F4FF',
   },
 
-  // ================= DIMENSION 3: UMBRAL SPIRE (L9-12) =================
+  // ================= DIMENSION 3: UMBRAL SPIRE — Soft Coral Dawn (L9-12) =================
   {
     levelId: 9, dimensionId: 3, stage: 1,
-    name: 'Umbral Spire', subtitle: 'Hanging Chasm',
-    bgTop: '#070B12', bgMid1: '#0D141F', bgMid2: '#131C2B', bgBottom: '#192536', ambientOuter: '#03060A',
-    peakTop: '#090E17', peakBot: '#141E2D', wispRgb: '118, 168, 206', deckRgb: '48, 74, 108',
-    ribbonPrimary: '#FFFFFF', ribbonGlow: '#9EE6FF', ribbonShimmer: '#EDF9FF',
-    travelerCore: '#FFFFFF', travelerRing: '#B4ECFF',
-    hazardFill: '#121A26', hazardRim: '#FF9E6D', hazardAccent: '#9EE6FF', hazardGlow: 'rgba(158, 230, 255, 0.32)',
-    shardFill: '#FFF5CA', shardRim: '#8CE0FF', portalOuter: '#8CE0FF', portalInner: '#FFF8DB', telegraphColor: '#FF9E6D',
+    name: 'Umbral Spire', subtitle: 'Coral Dawn',
+    bgTop: '#884E61', bgMid1: '#965A6B', bgMid2: '#A36576', bgBottom: '#AC7181', ambientOuter: '#14080E', cloudTint: '#FFF4F2',
+    peakTop: '#57303D', peakBot: '#734251', wispRgb: '255, 226, 224', deckRgb: '255, 240, 238',
+    ribbonPrimary: '#FFFFFF', ribbonGlow: '#FFD9CF', ribbonShimmer: '#FFF6F4',
+    travelerCore: '#FFFFFF', travelerRing: '#FFD9CF',
+    hazardFill: '#1D0C14', hazardRim: '#E2F8FF', hazardAccent: '#9EE6FF', hazardGlow: 'rgba(158, 230, 255, 0.34)',
+    shardFill: '#FFF8D4', shardRim: '#B04A62', portalOuter: '#FFE2D8', portalInner: '#FFFFFF', telegraphColor: '#C4F2FF',
   },
   {
     levelId: 10, dimensionId: 3, stage: 2,
-    name: 'Jade Cavern', subtitle: 'Echoing Vault',
-    bgTop: '#04110E', bgMid1: '#081D18', bgMid2: '#0C2822', bgBottom: '#10332B', ambientOuter: '#020907',
-    peakTop: '#061713', peakBot: '#0D2B24', wispRgb: '72, 208, 162', deckRgb: '24, 96, 76',
-    ribbonPrimary: '#FFFFFF', ribbonGlow: '#7BFFCA', ribbonShimmer: '#EAFFF6',
-    travelerCore: '#FFFFFF', travelerRing: '#96FFD5',
-    hazardFill: '#0B241E', hazardRim: '#FFAD87', hazardAccent: '#7BFFCA', hazardGlow: 'rgba(123, 255, 202, 0.32)',
-    shardFill: '#FFF7CE', shardRim: '#6CF5BC', portalOuter: '#6CF5BC', portalInner: '#FFF9DF', telegraphColor: '#FFAD87',
+    name: 'Jade Cavern', subtitle: 'Blush Horizon',
+    bgTop: '#884F58', bgMid1: '#965B63', bgMid2: '#A1676E', bgBottom: '#AA7378', ambientOuter: '#15080C', cloudTint: '#FFF5F1',
+    peakTop: '#593239', peakBot: '#75444B', wispRgb: '255, 228, 222', deckRgb: '255, 242, 238',
+    ribbonPrimary: '#FFFFFF', ribbonGlow: '#FFE0D4', ribbonShimmer: '#FFF7F4',
+    travelerCore: '#FFFFFF', travelerRing: '#FFE0D4',
+    hazardFill: '#1E0D11', hazardRim: '#DEFFF2', hazardAccent: '#7BFFCA', hazardGlow: 'rgba(123, 255, 202, 0.34)',
+    shardFill: '#FFF8D4', shardRim: '#A84E5A', portalOuter: '#D8FFEE', portalInner: '#FFFFFF', telegraphColor: '#B8FFE4',
   },
   {
     levelId: 11, dimensionId: 3, stage: 3,
-    name: 'Crimson Crypt', subtitle: 'Pendulum Rift',
-    bgTop: '#16050A', bgMid1: '#230811', bgMid2: '#300C18', bgBottom: '#3B101F', ambientOuter: '#0B0205',
-    peakTop: '#1B060D', peakBot: '#310C18', wispRgb: '222, 82, 118', deckRgb: '116, 30, 56',
-    ribbonPrimary: '#FFFFFF', ribbonGlow: '#FF9EB8', ribbonShimmer: '#FFEFF4',
-    travelerCore: '#FFFFFF', travelerRing: '#FFB5CA',
-    hazardFill: '#290A14', hazardRim: '#FFE17D', hazardAccent: '#FF9EB8', hazardGlow: 'rgba(255, 158, 184, 0.34)',
-    shardFill: '#FFF7D2', shardRim: '#FF91AE', portalOuter: '#FF91AE', portalInner: '#FFF9E2', telegraphColor: '#FFE17D',
+    name: 'Crimson Crypt', subtitle: 'Rose-Quartz Sky',
+    bgTop: '#914957', bgMid1: '#9F5562', bgMid2: '#AB626D', bgBottom: '#B36E78', ambientOuter: '#16070B', cloudTint: '#FFF3F4',
+    peakTop: '#5C2C35', peakBot: '#783D47', wispRgb: '255, 224, 228', deckRgb: '255, 240, 242',
+    ribbonPrimary: '#FFFFFF', ribbonGlow: '#FFD4DC', ribbonShimmer: '#FFF4F6',
+    travelerCore: '#FFFFFF', travelerRing: '#FFD4DC',
+    hazardFill: '#1F0A10', hazardRim: '#FFF4C6', hazardAccent: '#FF9EB8', hazardGlow: 'rgba(255, 158, 184, 0.34)',
+    shardFill: '#FFF8D6', shardRim: '#B54458', portalOuter: '#FFE0E6', portalInner: '#FFFFFF', telegraphColor: '#FFE89A',
   },
   {
     levelId: 12, dimensionId: 3, stage: 4,
-    name: 'Obsidian Abyss', subtitle: 'Iron Spire Gate',
-    bgTop: '#080710', bgMid1: '#100E1F', bgMid2: '#18142C', bgBottom: '#201B38', ambientOuter: '#040309',
-    peakTop: '#0B0A16', peakBot: '#18142D', wispRgb: '154, 138, 224', deckRgb: '68, 56, 128',
-    ribbonPrimary: '#FFFFFF', ribbonGlow: '#C4B5FF', ribbonShimmer: '#F3F0FF',
-    travelerCore: '#FFFFFF', travelerRing: '#D2C7FF',
-    hazardFill: '#151226', hazardRim: '#FF8E8E', hazardAccent: '#C4B5FF', hazardGlow: 'rgba(196, 181, 255, 0.34)',
-    shardFill: '#FFF5CA', shardRim: '#B5A3FF', portalOuter: '#B5A3FF', portalInner: '#FFF8DC', telegraphColor: '#FF8E8E',
+    name: 'Obsidian Abyss', subtitle: 'Peach-Rose Dawn',
+    bgTop: '#815069', bgMid1: '#8D5D75', bgMid2: '#99697F', bgBottom: '#A37488', ambientOuter: '#140810', cloudTint: '#FFF4F8',
+    peakTop: '#533243', peakBot: '#6E4559', wispRgb: '255, 226, 238', deckRgb: '255, 240, 246',
+    ribbonPrimary: '#FFFFFF', ribbonGlow: '#FFD6EA', ribbonShimmer: '#FFF5FA',
+    travelerCore: '#FFFFFF', travelerRing: '#FFD6EA',
+    hazardFill: '#1B0C16', hazardRim: '#E4F7FF', hazardAccent: '#C4B5FF', hazardGlow: 'rgba(196, 181, 255, 0.34)',
+    shardFill: '#FFF7D0', shardRim: '#9E4B76', portalOuter: '#E4DEFF', portalInner: '#FFFFFF', telegraphColor: '#C7EEFF',
   },
 
-  // ================= DIMENSION 4: SOLAR DRIFT (L13-16) =================
+  // ================= DIMENSION 4: SOLAR DRIFT — Warm Sunlit Amber (L13-16) =================
   {
     levelId: 13, dimensionId: 4, stage: 1,
-    name: 'Solar Eclipse', subtitle: 'Amber Dusk',
-    bgTop: '#170B04', bgMid1: '#231206', bgMid2: '#2F1809', bgBottom: '#3A1E0C', ambientOuter: '#0C0502',
-    peakTop: '#1B0D04', peakBot: '#301909', wispRgb: '238, 148, 72', deckRgb: '124, 62, 22',
-    ribbonPrimary: '#FFFFFF', ribbonGlow: '#FFC57A', ribbonShimmer: '#FFF6E8',
-    travelerCore: '#FFFFFF', travelerRing: '#FFD599',
-    hazardFill: '#291507', hazardRim: '#7EE8FF', hazardAccent: '#FFC57A', hazardGlow: 'rgba(255, 197, 122, 0.34)',
-    shardFill: '#FFF9D6', shardRim: '#FFB964', portalOuter: '#FFB964', portalInner: '#FFFBEB', telegraphColor: '#7EE8FF',
+    name: 'Solar Eclipse', subtitle: 'Warm Sunlit Amber',
+    bgTop: '#80562C', bgMid1: '#8E6235', bgMid2: '#9B6E3F', bgBottom: '#A5794B', ambientOuter: '#170E04', cloudTint: '#FFF9EC',
+    peakTop: '#5C3D1D', peakBot: '#785129', wispRgb: '255, 238, 206', deckRgb: '255, 246, 228',
+    ribbonPrimary: '#FFFFFF', ribbonGlow: '#FFE7BD', ribbonShimmer: '#FFFBF2',
+    travelerCore: '#FFFFFF', travelerRing: '#FFE7BD',
+    hazardFill: '#1C1105', hazardRim: '#DCF9FF', hazardAccent: '#FFC57A', hazardGlow: 'rgba(255, 197, 122, 0.36)',
+    shardFill: '#FFFBE0', shardRim: '#A8621E', portalOuter: '#FFE6B0', portalInner: '#FFFFFF', telegraphColor: '#B8F0FF',
   },
   {
     levelId: 14, dimensionId: 4, stage: 2,
-    name: 'Corona Ember', subtitle: 'Comet Stream',
-    bgTop: '#190704', bgMid1: '#260C07', bgMid2: '#33110A', bgBottom: '#3E160E', ambientOuter: '#0D0302',
-    peakTop: '#1E0905', peakBot: '#34110A', wispRgb: '242, 112, 74', deckRgb: '128, 44, 24',
-    ribbonPrimary: '#FFFFFF', ribbonGlow: '#FFA88A', ribbonShimmer: '#FFF0EB',
-    travelerCore: '#FFFFFF', travelerRing: '#FFBEAA',
-    hazardFill: '#2C0E08', hazardRim: '#9BFFB8', hazardAccent: '#FFA88A', hazardGlow: 'rgba(255, 168, 138, 0.34)',
-    shardFill: '#FFF8D4', shardRim: '#FF9878', portalOuter: '#FF9878', portalInner: '#FFFBE6', telegraphColor: '#9BFFB8',
+    name: 'Corona Ember', subtitle: 'Terracotta Glow',
+    bgTop: '#8B5134', bgMid1: '#995C3E', bgMid2: '#A46947', bgBottom: '#AE7553', ambientOuter: '#180B05', cloudTint: '#FFF6EE',
+    peakTop: '#5E3520', peakBot: '#7A472D', wispRgb: '255, 230, 210', deckRgb: '255, 242, 232',
+    ribbonPrimary: '#FFFFFF', ribbonGlow: '#FFDFC4', ribbonShimmer: '#FFF8F2',
+    travelerCore: '#FFFFFF', travelerRing: '#FFDFC4',
+    hazardFill: '#1E0D06', hazardRim: '#DEFFEA', hazardAccent: '#FFA88A', hazardGlow: 'rgba(255, 168, 138, 0.36)',
+    shardFill: '#FFF9DA', shardRim: '#B0522A', portalOuter: '#FFE0C2', portalInner: '#FFFFFF', telegraphColor: '#BEFFD6',
   },
   {
     levelId: 15, dimensionId: 4, stage: 3,
-    name: 'Molten Horizon', subtitle: 'Solar Pulse',
-    bgTop: '#180E03', bgMid1: '#241605', bgMid2: '#301E08', bgBottom: '#3B250B', ambientOuter: '#0D0701',
-    peakTop: '#1C1104', peakBot: '#311E08', wispRgb: '234, 174, 64', deckRgb: '120, 78, 18',
-    ribbonPrimary: '#FFFFFF', ribbonGlow: '#FFD97A', ribbonShimmer: '#FFF9E8',
-    travelerCore: '#FFFFFF', travelerRing: '#FFE39C',
-    hazardFill: '#2A1A06', hazardRim: '#B0D0FF', hazardAccent: '#FFD97A', hazardGlow: 'rgba(255, 217, 122, 0.34)',
-    shardFill: '#FFFBE0', shardRim: '#FFCF66', portalOuter: '#FFCF66', portalInner: '#FFFFEE', telegraphColor: '#B0D0FF',
+    name: 'Molten Horizon', subtitle: 'Golden Ochre',
+    bgTop: '#795A25', bgMid1: '#87652C', bgMid2: '#947236', bgBottom: '#9E7C41', ambientOuter: '#160F04', cloudTint: '#FFFAEA',
+    peakTop: '#573F18', peakBot: '#735522', wispRgb: '255, 242, 198', deckRgb: '255, 248, 224',
+    ribbonPrimary: '#FFFFFF', ribbonGlow: '#FFECBA', ribbonShimmer: '#FFFDF2',
+    travelerCore: '#FFFFFF', travelerRing: '#FFECBA',
+    hazardFill: '#1B1305', hazardRim: '#E6F2FF', hazardAccent: '#FFD97A', hazardGlow: 'rgba(255, 217, 122, 0.36)',
+    shardFill: '#FFFCE4', shardRim: '#9C6C1C', portalOuter: '#FFEBA8', portalInner: '#FFFFFF', telegraphColor: '#C4DEFF',
   },
   {
     levelId: 16, dimensionId: 4, stage: 4,
-    name: 'Crimson Flare', subtitle: 'Helios Zenith',
-    bgTop: '#1B0408', bgMid1: '#29070D', bgMid2: '#360B13', bgBottom: '#420F18', ambientOuter: '#0E0204',
-    peakTop: '#20050A', peakBot: '#370B13', wispRgb: '245, 92, 114', deckRgb: '132, 34, 48',
-    ribbonPrimary: '#FFFFFF', ribbonGlow: '#FF9EAA', ribbonShimmer: '#FFEFF1',
-    travelerCore: '#FFFFFF', travelerRing: '#FFB5BE',
-    hazardFill: '#2E0910', hazardRim: '#FFE678', hazardAccent: '#FF9EAA', hazardGlow: 'rgba(255, 158, 170, 0.36)',
-    shardFill: '#FFF9D8', shardRim: '#FF8D9C', portalOuter: '#FF8D9C', portalInner: '#FFFBE8', telegraphColor: '#FFE678',
+    name: 'Crimson Flare', subtitle: 'Saffron Sunset',
+    bgTop: '#904D3C', bgMid1: '#9E5947', bgMid2: '#A96552', bgBottom: '#B3715E', ambientOuter: '#180906', cloudTint: '#FFF4F0',
+    peakTop: '#5F3025', peakBot: '#7B4234', wispRgb: '255, 228, 218', deckRgb: '255, 241, 236',
+    ribbonPrimary: '#FFFFFF', ribbonGlow: '#FFDACB', ribbonShimmer: '#FFF6F2',
+    travelerCore: '#FFFFFF', travelerRing: '#FFDACB',
+    hazardFill: '#1F0B07', hazardRim: '#FFF5C4', hazardAccent: '#FF9EAA', hazardGlow: 'rgba(255, 158, 170, 0.36)',
+    shardFill: '#FFF9DC', shardRim: '#B34832', portalOuter: '#FFE2D4', portalInner: '#FFFFFF', telegraphColor: '#FFEB96',
   },
 
-  // ================= DIMENSION 5: ASTRAL CROWN (L17-20) =================
+  // ================= DIMENSION 5: ASTRAL CROWN — Aurora Twilight (L17-20) =================
   {
     levelId: 17, dimensionId: 5, stage: 1,
-    name: 'Astral Crown', subtitle: 'Convergence Gate',
-    bgTop: '#06081D', bgMid1: '#0C1030', bgMid2: '#131842', bgBottom: '#1A2050', ambientOuter: '#030410',
-    peakTop: '#080C26', peakBot: '#141A44', wispRgb: '124, 156, 255', deckRgb: '48, 66, 154',
-    ribbonPrimary: '#FFFFFF', ribbonGlow: '#9EB8FF', ribbonShimmer: '#EFF4FF',
-    travelerCore: '#FFFFFF', travelerRing: '#B5C9FF',
-    hazardFill: '#11163B', hazardRim: '#FFAD85', hazardAccent: '#9EB8FF', hazardGlow: 'rgba(158, 184, 255, 0.36)',
-    shardFill: '#FFF7D0', shardRim: '#8FA9FF', portalOuter: '#8FA9FF', portalInner: '#FFF9E2', telegraphColor: '#FFAD85',
+    name: 'Astral Crown', subtitle: 'Aurora Twilight',
+    bgTop: '#32638D', bgMid1: '#3A7198', bgMid2: '#447DA0', bgBottom: '#4E88A8', ambientOuter: '#06101E', cloudTint: '#EEFCFF',
+    peakTop: '#214260', peakBot: '#2E5B7D', wispRgb: '214, 245, 255', deckRgb: '234, 250, 255',
+    ribbonPrimary: '#FFFFFF', ribbonGlow: '#C2EBFF', ribbonShimmer: '#F2FAFF',
+    travelerCore: '#FFFFFF', travelerRing: '#C2EBFF',
+    hazardFill: '#091426', hazardRim: '#FFF0C6', hazardAccent: '#9EB8FF', hazardGlow: 'rgba(158, 184, 255, 0.36)',
+    shardFill: '#FFF8D4', shardRim: '#2B689E', portalOuter: '#BCE8FF', portalInner: '#FFFFFF', telegraphColor: '#FFD699',
   },
   {
     levelId: 18, dimensionId: 5, stage: 2,
-    name: 'Celestial Cobalt', subtitle: 'Starweaver Run',
-    bgTop: '#040F1C', bgMid1: '#071B30', bgMid2: '#0B2642', bgBottom: '#0F3050', ambientOuter: '#020810',
-    peakTop: '#051526', peakBot: '#0C2742', wispRgb: '78, 198, 255', deckRgb: '26, 94, 156',
-    ribbonPrimary: '#FFFFFF', ribbonGlow: '#7FE0FF', ribbonShimmer: '#EBFAFF',
-    travelerCore: '#FFFFFF', travelerRing: '#9CE9FF',
-    hazardFill: '#0A2138', hazardRim: '#FF98BA', hazardAccent: '#7FE0FF', hazardGlow: 'rgba(127, 224, 255, 0.36)',
-    shardFill: '#FFF8D4', shardRim: '#6AD8FF', portalOuter: '#6AD8FF', portalInner: '#FFF9E6', telegraphColor: '#FF98BA',
+    name: 'Celestial Cobalt', subtitle: 'Boreal Mint',
+    bgTop: '#266879', bgMid1: '#2D7486', bgMid2: '#368090', bgBottom: '#418C99', ambientOuter: '#05121A', cloudTint: '#EEFFFA',
+    peakTop: '#1B4957', peakBot: '#266474', wispRgb: '214, 255, 248', deckRgb: '232, 255, 251',
+    ribbonPrimary: '#FFFFFF', ribbonGlow: '#BCF8FF', ribbonShimmer: '#F0FCFF',
+    travelerCore: '#FFFFFF', travelerRing: '#BCF8FF',
+    hazardFill: '#081822', hazardRim: '#FFECF6', hazardAccent: '#7FE0FF', hazardGlow: 'rgba(127, 224, 255, 0.36)',
+    shardFill: '#FFF8D6', shardRim: '#1E7A8C', portalOuter: '#B8F6FF', portalInner: '#FFFFFF', telegraphColor: '#FFC4DC',
   },
   {
     levelId: 19, dimensionId: 5, stage: 3,
-    name: 'Prism Zenith', subtitle: 'Aurora Spire',
-    bgTop: '#10061E', bgMid1: '#190A30', bgMid2: '#230E42', bgBottom: '#2C1350', ambientOuter: '#080311',
-    peakTop: '#140826', peakBot: '#240F42', wispRgb: '198, 114, 255', deckRgb: '92, 42, 152',
-    ribbonPrimary: '#FFFFFF', ribbonGlow: '#DF9EFF', ribbonShimmer: '#F8EEFF',
-    travelerCore: '#FFFFFF', travelerRing: '#E7B5FF',
-    hazardFill: '#1D0C38', hazardRim: '#7DFFCE', hazardAccent: '#DF9EFF', hazardGlow: 'rgba(223, 158, 255, 0.36)',
-    shardFill: '#FFF7CE', shardRim: '#D48EFF', portalOuter: '#D48EFF', portalInner: '#FFF9E0', telegraphColor: '#7DFFCE',
+    name: 'Prism Zenith', subtitle: 'Aurora Violet',
+    bgTop: '#4F5B9A', bgMid1: '#5A68A6', bgMid2: '#6574AF', bgBottom: '#7080B4', ambientOuter: '#080B1C', cloudTint: '#F2F6FF',
+    peakTop: '#333B66', peakBot: '#465184', wispRgb: '226, 238, 255', deckRgb: '240, 246, 255',
+    ribbonPrimary: '#FFFFFF', ribbonGlow: '#D8E2FF', ribbonShimmer: '#F5F8FF',
+    travelerCore: '#FFFFFF', travelerRing: '#D8E2FF',
+    hazardFill: '#0D1026', hazardRim: '#DCFFF2', hazardAccent: '#DF9EFF', hazardGlow: 'rgba(223, 158, 255, 0.36)',
+    shardFill: '#FFF8D4', shardRim: '#4E5BA8', portalOuter: '#DCF0FF', portalInner: '#FFFFFF', telegraphColor: '#B8FFE8',
   },
   {
     levelId: 20, dimensionId: 5, stage: 4,
-    name: 'Eternal Void', subtitle: 'Crown Apex',
-    bgTop: '#05050E', bgMid1: '#0B0B1E', bgMid2: '#12122E', bgBottom: '#19193D', ambientOuter: '#020208',
-    peakTop: '#070715', peakBot: '#131330', wispRgb: '188, 174, 255', deckRgb: '64, 56, 138',
-    ribbonPrimary: '#FFFFFF', ribbonGlow: '#C8E6FF', ribbonShimmer: '#FFFFFF',
-    travelerCore: '#FFFFFF', travelerRing: '#FFE485',
-    hazardFill: '#10102A', hazardRim: '#FF85A1', hazardAccent: '#FFE485', hazardGlow: 'rgba(255, 228, 133, 0.38)',
-    shardFill: '#FFF9D6', shardRim: '#FFE485', portalOuter: '#FFE485', portalInner: '#FFFFFF', telegraphColor: '#FF85A1',
+    name: 'Eternal Void', subtitle: 'Zenith Aurora',
+    bgTop: '#346483', bgMid1: '#3D728F', bgMid2: '#467D98', bgBottom: '#5189A1', ambientOuter: '#06111B', cloudTint: '#F0FCFF',
+    peakTop: '#23445B', peakBot: '#315D78', wispRgb: '220, 246, 255', deckRgb: '236, 250, 255',
+    ribbonPrimary: '#FFFFFF', ribbonGlow: '#CCF0FF', ribbonShimmer: '#FFFFFF',
+    travelerCore: '#FFFFFF', travelerRing: '#FFF0B8',
+    hazardFill: '#091522', hazardRim: '#FFF4C2', hazardAccent: '#FFE485', hazardGlow: 'rgba(255, 228, 133, 0.38)',
+    shardFill: '#FFF9D8', shardRim: '#2E6C92', portalOuter: '#FFEAA0', portalInner: '#FFFFFF', telegraphColor: '#FFE082',
   },
 ] as const;
 
@@ -583,27 +596,28 @@ export const BONUS_RIFT_PALETTE: RealmPalette = {
   stage: 1,
   name: 'Golden Bonus Rift',
   subtitle: 'Zero-Death Shard Sanctuary',
-  bgTop: '#0E0A1C',
-  bgMid1: '#17112B',
-  bgMid2: '#20183A',
-  bgBottom: '#281F46',
-  ambientOuter: '#070511',
-  peakTop: '#120D24',
-  peakBot: '#21193B',
-  wispRgb: '245, 200, 96',
-  deckRgb: '116, 84, 34',
+  bgTop: '#2C6675',
+  bgMid1: '#357481',
+  bgMid2: '#3F808C',
+  bgBottom: '#4B8B95',
+  ambientOuter: '#06141B',
+  cloudTint: '#FFFDF0',
+  peakTop: '#214E5A',
+  peakBot: '#2E6774',
+  wispRgb: '255, 246, 208',
+  deckRgb: '255, 252, 232',
   ribbonPrimary: '#FFFFFF',
-  ribbonGlow: '#FFE680',
-  ribbonShimmer: '#FFFBE8',
+  ribbonGlow: '#FFF0A8',
+  ribbonShimmer: '#FFFDF2',
   travelerCore: '#FFFFFF',
-  travelerRing: '#FFE680',
-  hazardFill: '#1C1433',
-  hazardRim: '#FFE680',
+  travelerRing: '#FFF0A8',
+  hazardFill: '#091822',
+  hazardRim: '#FFF3B8',
   hazardAccent: '#78F0FF',
   hazardGlow: 'rgba(255, 230, 128, 0.36)',
-  shardFill: '#FFF8CC',
-  shardRim: '#FFD24C',
-  portalOuter: '#FFD24C',
+  shardFill: '#FFFBE0',
+  shardRim: '#1E7E8E',
+  portalOuter: '#FFE885',
   portalInner: '#FFFFFF',
   telegraphColor: '#FFE680',
 };

@@ -7,13 +7,13 @@
  *  - Class C (15,000 trials): Segments spawned directly overlapping traveler + clear-to-solid transition
  *  - Class D ( 5,000 trials): Segment expiration (age >= 2.4s) under resting ball
  *  - Class E ( 5,000 trials): Multi-Hz (60/90/120/144 Hz + 16–70ms spikes) resting/rolling jitter RMS
- *  - Class F ( 5,000 trials): Open-Sky soft-return ceiling (-220u) high-velocity upward launches (D016)
+ *  - Class F ( 5,000 trials): Open-Sky stratosphere (-1200u) high-velocity upward launches (D017)
  *
  * Falsified if:
  *  - Any ball crosses a non-ghost segment without contact
  *  - Any spawn overlap produces |Δv| > 50 u/s
  *  - Resting vertical jitter > 0.5 u RMS
- *  - Any Class F launch triggers a ceiling death, escapes y < -220u, or fails smooth return within 1.5s
+ *  - Any Class F launch triggers a ceiling death, escapes y < -1200u, or fails smooth return within 3.5s
  */
 
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -311,17 +311,17 @@ for (let i = 0; i < CLASS_E_TRIALS; i++) {
 }
 
 // ---------------------------------------------------------------------------
-// Class F: 5,000 Open-Sky Soft Ceiling (-220u) High-Velocity Stress Trials (D016)
+// Class F: 5,000 Open-Sky Stratosphere (-1200u) High-Velocity Stress Trials (D017)
 // ---------------------------------------------------------------------------
 const CLASS_F_TRIALS = 5_000;
 for (let i = 0; i < CLASS_F_TRIALS; i++) {
   totalTrials++;
-  const startY = -180 + rand() * 220; // [-180u, +40u]
+  const startY = -420 + rand() * 460; // [-420u, +40u]
   const startVy = -100 - rand() * 1300; // [-1400, -100] u/s
   const traveler = makeTraveler(200, startY, TUNING.BASE_VX, startVy);
   let returnedBelowZero = false;
 
-  for (let s = 0; s < 180; s++) {
+  for (let s = 0; s < 420; s++) {
     const res = stepPhysics(traveler, [], [], [], null, TUNING.FIXED_DT, {
       cruiseControl: true,
       useLaunchRamp: false,

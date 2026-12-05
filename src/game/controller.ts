@@ -12,7 +12,7 @@ import {
 } from '../physics/levels.ts';
 import { RibbonStore } from '../physics/ribbon.ts';
 import { stepPhysics } from '../physics/solver.ts';
-import type { TravelerState } from '../physics/types.ts';
+import type { FireflyWisp, TravelerState } from '../physics/types.ts';
 import type { PlatformBridgeAdapter } from '../platform/bridge.ts';
 import { ParticlePool } from '../render/particles.ts';
 import { RiftlineRenderer, type PadInkSample } from '../render/renderer.ts';
@@ -49,6 +49,7 @@ export interface HudElements {
   completeTitle: HTMLElement;
   completeStars: HTMLElement;
   completeShards: HTMLElement;
+  completeWisps: HTMLElement;
   rewardedPanel: HTMLElement;
   multNeedle: HTMLElement;
   claimMultBtn: HTMLButtonElement;
@@ -185,6 +186,10 @@ export class RiftlineController {
   private deathPointerStillDown = false;
   private newRecordThisRun = false;
   private shardsCollected = 0;
+  private wispsRescued = 0;
+  private wisps: FireflyWisp[] = [];
+  private cameraY = 0;
+  private pickupHaloPulse = 0;
   private lastMilestoneTier: 0 | 1 | 2 | 3 = 0;
   private airborneTimeS = 0;
   private liveAirStreak = 0;
@@ -311,7 +316,10 @@ export class RiftlineController {
       distanceM: Number((this.traveler.x / TUNING.UNITS_PER_METER).toFixed(2)),
       travelerX: this.traveler.x,
       travelerY: this.traveler.y,
+      cameraY: Number(this.cameraY.toFixed(1)),
       shardsCollected: this.shardsCollected,
+      wispsRescued: this.wispsRescued,
+      lanternCount: this.level.lanterns.length,
       sessionRetries: this.sessionRetries,
       equippedSkin: this.bridge.getSave().equippedSkin,
       paused: this.isPaused,
@@ -371,6 +379,10 @@ export class RiftlineController {
     this.hitStopRemainingS = 0;
     this.shakeRemainingS = 0;
     this.shardsCollected = 0;
+    this.wispsRescued = 0;
+    this.wisps = [];
+    this.cameraY = 0;
+    this.pickupHaloPulse = 0;
     this.lastMilestoneTier = 0;
     this.airborneTimeS = 0;
     this.liveAirStreak = 0;
@@ -398,6 +410,7 @@ export class RiftlineController {
 
     this.hud.failCard.hidden = true;
     this.hud.completeCard.hidden = true;
+    this.hud.completeWisps.hidden = true;
     this.syncHudLabels();
     this.syncHudButtons();
     this.renderShopAndRealms();
@@ -1057,12 +1070,28 @@ export class RiftlineController {
         useLaunchRamp: true,
         checkBoundaries: !inSafeCushion,
         simTimeS: this.simTimeS,
+        lanterns: this.level.lanterns,
       },
     );
 
     if (inSafeCushion && this.traveler.y > TUNING.PLAYFIELD_FLOOR_Y - 12) {
       this.traveler.y = TUNING.PLAYFIELD_FLOOR_Y - 12;
       this.traveler.vy = -Math.abs(this.traveler.vy) * 0.45 - 120;
+    }
+
+    // D017 Vertical Open-Sky Camera: smoothly track above y = 260u into starry stratosphere (-1200u)
+    const targetCameraY =
+      this.traveler.y < TUNING.CAMERA_VERTICAL_TRIGGER_Y
+        ? Math.max(
+            TUNING.CAMERA_VERTICAL_MAX_UP_Y,
+            this.traveler.y - TUNING.CAMERA_VERTICAL_TRIGGER_Y,
+          )
+        : 0;
+    this.cameraY +=
+      (targetCameraY - this.cameraY) * Math.min(1, TUNING.CAMERA_VERTICAL_SMOOTH_RATE * dt);
+
+    if (this.pickupHaloPulse > 0) {
+      this.pickupHaloPulse = Math.max(0, this.pickupHaloPulse - dt * 3.6);
     }
 
     if (this.traveler.vx > TUNING.BASE_VX + 28 || this.traveler.vy < -280) {
@@ -1144,13 +1173,65 @@ export class RiftlineController {
 
     if (result.collectedShards.length > 0) {
       this.shardsCollected += result.collectedShards.length;
+      this.pickupHaloPulse = 1.0;
       this.audio.triggerShard();
       this.particles.triggerBoost(1.0);
+      this.particles.spawnShockRing(
+        this.traveler.x,
+        this.traveler.y,
+        TUNING.TRAVELER_RADIUS,
+        TUNING.SHARD_MAGNET_RADIUS_U,
+        palette.shardRim,
+        1.8,
+        0.28,
+      );
       for (const s of result.collectedShards) {
         this.particles.spawnShardBurst(s.x, s.y, palette.shardFill, palette.shardRim);
         this.particles.spawnFloatingText(s.x, s.y - 18, '+1', palette.shardFill);
       }
       this.syncHudLabels();
+    }
+
+    if (result.rescuedLanterns.length > 0) {
+      for (const lantern of result.rescuedLanterns) {
+        const slotIndex = this.wispsRescued++;
+        this.wisps.push({
+          id: `wisp_${lantern.id}`,
+          x: lantern.x,
+          y: lantern.y,
+          vx: this.traveler.vx * 0.6,
+          vy: -60,
+          orbitPhase: slotIndex * 2.1,
+          slotIndex,
+          color: slotIndex % 2 === 0 ? '#FFE885' : '#9CF8FF',
+        });
+        this.audio.triggerMilestone(2);
+        this.particles.spawnShardBurst(lantern.x, lantern.y, '#FFFFFF', '#FFE885');
+        this.particles.spawnShockRing(lantern.x, lantern.y, 14, 68, '#FFE885', 2.4, 0.42);
+        this.particles.spawnFloatingText(
+          lantern.x,
+          lantern.y - 22,
+          `✦ +${TUNING.WISP_BONUS_SHARDS}`,
+          '#FFE885',
+        );
+      }
+      this.syncHudLabels();
+    }
+
+    // Companion Firefly Wisp spring-follow alongside traveler
+    for (let i = 0; i < this.wisps.length; i++) {
+      const w = this.wisps[i];
+      const tx = this.traveler.x - 36 - w.slotIndex * 24 + Math.cos(this.simTimeS * 3.1 + w.orbitPhase) * 8;
+      const ty = this.traveler.y - 24 + Math.sin(this.simTimeS * 4.8 + w.orbitPhase) * 14;
+      w.vx += (tx - w.x) * 34 * dt;
+      w.vy += (ty - w.y) * 34 * dt;
+      w.vx *= Math.exp(-7.5 * dt);
+      w.vy *= Math.exp(-7.5 * dt);
+      w.x += w.vx * dt;
+      w.y += w.vy * dt;
+      if (this.trailTick % 6 === 0 && typeof this.particles.spawnRibbonStardust === 'function') {
+        this.particles.spawnRibbonStardust(w.x, w.y, w.color);
+      }
     }
 
     if (result.enteredPortal) {
@@ -1257,7 +1338,8 @@ export class RiftlineController {
     const ratio = this.shardsCollected / total;
     const stars = ratio >= 0.7 ? 3 : ratio >= 0.35 ? 2 : 1;
 
-    const baseAward = Math.max(2, this.shardsCollected);
+    const wispBonus = this.wispsRescued * TUNING.WISP_BONUS_SHARDS;
+    const baseAward = Math.max(2, this.shardsCollected) + wispBonus;
     this.runBaseShardsForReward = baseAward;
 
     this.bridge.updateSave((d) => {
@@ -1299,6 +1381,12 @@ export class RiftlineController {
     this.hud.completeTitle.textContent = this.isBonusRift ? 'BONUS' : `LEVEL ${this.levelNumber}`;
     this.hud.completeStars.textContent = `${'★'.repeat(stars)}${'☆'.repeat(3 - stars)}`;
     this.hud.completeShards.textContent = `◆ +${baseAward}`;
+    if (!this.isBonusRift && this.level.lanterns.length > 0 && this.wispsRescued > 0) {
+      this.hud.completeWisps.textContent = `✦ ${this.wispsRescued}/${this.level.lanterns.length} · +${wispBonus} ◆`;
+      this.hud.completeWisps.hidden = false;
+    } else {
+      this.hud.completeWisps.hidden = true;
+    }
     this.hud.completeNextBtn.textContent = triggerBonusNext ? 'Bonus' : 'Next Level';
     this.hud.completeReplayBtn.textContent = 'Restart';
 
@@ -1350,12 +1438,16 @@ export class RiftlineController {
       simTimeS: this.simTimeS,
       alpha,
       cameraX,
+      cameraY: this.cameraY,
       shakeX,
       shakeY,
       traveler: this.traveler,
       segments: this.ribbon.segments,
       hazards: this.level.hazards,
       shards: this.level.shards,
+      lanterns: this.level.lanterns,
+      wisps: this.wisps,
+      pickupHaloPulse: this.pickupHaloPulse,
       portal: this.level.portal,
       particles: this.particles,
       padInk: this.padInk,
@@ -1380,7 +1472,8 @@ export class RiftlineController {
       ? `Bonus · ${palette.name}`
       : `L${this.levelNumber} · ${palette.name}`;
     const wallet = this.bridge.getSave().totalShards;
-    const shownShards = this.phase === 'complete' ? wallet : wallet + this.shardsCollected;
+    const wispEarned = this.wispsRescued * TUNING.WISP_BONUS_SHARDS;
+    const shownShards = this.phase === 'complete' ? wallet : wallet + this.shardsCollected + wispEarned;
     this.hud.shardCount.textContent = `◆ ${shownShards}`;
   }
 

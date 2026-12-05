@@ -1,5 +1,5 @@
 import { TUNING } from '../tuning.ts';
-import type { Hazard } from './types.ts';
+import type { Hazard, ResonanceShard } from './types.ts';
 
 export interface EncounterCorridor {
   x: number;
@@ -254,8 +254,10 @@ export function computeLevelDifficulty(params: {
       (TUNING.DIFFICULTY_DENSITY_MAX - TUNING.DIFFICULTY_DENSITY_MIN),
   );
 
-  const encounters = computeEncounterCorridors(hazards);
-  const clusters = clusterHazards(hazards);
+  // Main-sky corridors exclude purely stratospheric highAltitude hazards (which never narrow [26, 982] flight lanes)
+  const mainSkyHazards = hazards.filter((h) => !h.highAltitude);
+  const encounters = computeEncounterCorridors(mainSkyHazards);
+  const clusters = clusterHazards(mainSkyHazards);
   const signatureSetPieceCount = clusters.filter((c) => c.length >= 2).length;
 
   let minGapU = TUNING.PLAYFIELD_FLOOR_Y - TUNING.PLAYFIELD_CEILING_Y;
@@ -370,4 +372,64 @@ export function wcagContrastRatio(hexA: string, hexB: string): number {
   const hi = Math.max(l1, l2);
   const lo = Math.min(l1, l2);
   return (hi + 0.05) / (lo + 0.05);
+}
+
+/**
+ * Alpha-composite a semi-transparent drop-shadow edge over an opaque sky hex color
+ * and compute WCAG contrast ratio for crisp white-over-shadow separation on mid-tone skies (D017).
+ */
+export function compositeHexOver(
+  fgR: number,
+  fgG: number,
+  fgB: number,
+  alpha: number,
+  bgHex: string,
+): string {
+  const clean = bgHex.startsWith('#') ? bgHex.slice(1) : bgHex;
+  const bgR = parseInt(clean.slice(0, 2), 16);
+  const bgG = parseInt(clean.slice(2, 4), 16);
+  const bgB = parseInt(clean.slice(4, 6), 16);
+  const inv = 1 - alpha;
+  const r = Math.round(fgR * alpha + bgR * inv);
+  const g = Math.round(fgG * alpha + bgG * inv);
+  const b = Math.round(fgB * alpha + bgB * inv);
+  return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`;
+}
+
+export function shadowBackedWhiteCR(bgHex: string): number {
+  // Source 20 locked drop-shadow: rgba(8, 18, 32, 0.45)
+  const edge = compositeHexOver(8, 18, 32, 0.45, bgHex);
+  return wcagContrastRatio('#FFFFFF', edge);
+}
+
+/**
+ * Verify minimum distance between shards and hazard bounding radii (protects 54u magnetic readability).
+ */
+export function computeMinShardHazardClearanceU(
+  shards: readonly ResonanceShard[],
+  hazards: readonly Hazard[],
+): number {
+  if (shards.length === 0 || hazards.length === 0) return Infinity;
+  let minClear = Infinity;
+  for (const s of shards) {
+    for (const h of hazards) {
+      const hx = h.meetX ?? h.x;
+      let hy = h.baseY;
+      if (h.kind === 'stalactite') {
+        const dir = h.anchorTop === false ? -1 : 1;
+        hy = h.y + dir * h.height * 0.5;
+      } else if (h.kind === 'pendulum') {
+        const dir = h.anchorTop === false ? -1 : 1;
+        hy = h.y + dir * h.height * 0.65;
+      }
+      const approxHalfX = hazardHalfSpanX(h);
+      const [y0, y1] = hazardVerticalSpan(h);
+      const approxHalfY = Math.max(20, (y1 - y0) * 0.5);
+      const dx = Math.max(0, Math.abs(s.x - hx) - approxHalfX);
+      const dy = Math.max(0, Math.abs(s.y - hy) - approxHalfY);
+      const d = Math.hypot(dx, dy);
+      if (d < minClear) minClear = d;
+    }
+  }
+  return minClear;
 }

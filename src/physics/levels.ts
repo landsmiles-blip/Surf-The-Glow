@@ -1,5 +1,5 @@
 import { TUNING, type DimensionId, type KishoStage } from '../tuning.ts';
-import type { Hazard, PortalState, ResonanceShard } from './types.ts';
+import type { CrystalLantern, Hazard, PortalState, ResonanceShard } from './types.ts';
 
 export interface LevelDefinition {
   levelNumber: number;
@@ -12,6 +12,7 @@ export interface LevelDefinition {
   lengthUnits: number;
   hazards: Hazard[];
   shards: ResonanceShard[];
+  lanterns: CrystalLantern[];
   portal: PortalState;
   spawnX: number;
   spawnY: number;
@@ -90,9 +91,9 @@ interface LevelBlueprint {
 }
 
 function clampCorridor(centerY: number, gapU: number): { top: number; bot: number; center: number } {
-  const minTop = TUNING.PLAYFIELD_CEILING_Y + 145;
-  const maxBot = TUNING.PLAYFIELD_FLOOR_Y - 145;
-  const safeGap = Math.max(134, Math.min(268, gapU));
+  const minTop = TUNING.PLAYFIELD_CEILING_Y + 95;
+  const maxBot = TUNING.PLAYFIELD_FLOOR_Y - 95;
+  const safeGap = Math.max(122, Math.min(268, gapU));
   let top = centerY - safeGap * 0.5;
   let bot = centerY + safeGap * 0.5;
   if (top < minTop) {
@@ -107,11 +108,10 @@ function clampCorridor(centerY: number, gapU: number): { top: number; bot: numbe
 }
 
 /**
- * Open-Sky Encounter Builder (D016):
- * - Every hazard footprint is 30–40% smaller than Phase 3.
- * - Regular sky encounters place ONE compact hazard (with alternating upper-sky & lower-sky
- *   heights so vast open sky remains available while upper sentinels deter reckless ceiling-hugging).
- * - Signature set-pieces (`sig_*`, 1–2 per level) create a crisp sculpted corridor.
+ * Compact Open-Sky Encounter Builder (D017):
+ * - Every standard hazard silhouette is shrunk to compact floating dimensions (60–88u, 1.8x–2.6x ball diameter),
+ *   with ZERO screen-filling vertical walls anywhere, maintaining >= 85% open sky across every frame.
+ * - Strictly 1 medium floating constellation set-piece per level framing a clean corridor of exact gapU.
  */
 function buildEncounter(
   idPrefix: string,
@@ -131,7 +131,7 @@ function buildEncounter(
     x: number,
     yCenter: number,
     h: number,
-    w = 34,
+    w = 36,
     oscAmp = 0,
   ) => {
     hazards.push(
@@ -141,17 +141,12 @@ function buildEncounter(
         x,
         y: yCenter,
         width: w,
-        height: h,
+        height: Math.min(TUNING.COMPACT_HAZARD_MAX_U, h),
         oscAmp,
         oscFreq: oscAmp > 0 ? 1.25 * dyn : 0,
         oscPhase: phase,
       }),
     );
-  };
-
-  const pushSpanMono = (suffix: string, x: number, y0: number, y1: number, w = 36, oscAmp = 0) => {
-    const h = Math.max(54, y1 - y0 - oscAmp * 2);
-    pushCompactMono(suffix, x, (y0 + y1) * 0.5, h, w, oscAmp);
   };
 
   const pushCompactLShard = (suffix: string, x: number, yCenter: number, h: number, flipped: boolean) => {
@@ -161,8 +156,8 @@ function buildEncounter(
         kind: 'l_shard',
         x,
         y: yCenter,
-        width: 64,
-        height: h,
+        width: 60,
+        height: Math.min(TUNING.COMPACT_HAZARD_MAX_U, h),
         angle: flipped ? Math.PI : 0,
         oscPhase: phase,
       }),
@@ -184,8 +179,8 @@ function buildEncounter(
         kind,
         x,
         y: yCenter,
-        width: diam,
-        height: 16,
+        width: Math.min(TUNING.COMPACT_HAZARD_MAX_U, diam),
+        height: 15,
         angle: idx * 0.5,
         angularSpeed: omega * dyn,
         oscAmp,
@@ -216,56 +211,58 @@ function buildEncounter(
         launchTriggerX: triggerX,
         launched: false,
         y,
-        width: diam,
-        height: diam,
+        width: Math.min(TUNING.COMPACT_HAZARD_MAX_U, diam),
+        height: Math.min(TUNING.COMPACT_HAZARD_MAX_U, diam),
         vx,
         oscPhase: phase,
       }),
     );
   };
 
-  const pushStalactite = (suffix: string, x: number, anchorTop: boolean, targetY: number) => {
-    const h = anchorTop ? Math.max(75, targetY - ceil) : Math.max(75, floor - targetY);
+  const pushFloatingStalactite = (suffix: string, x: number, yCenter: number, h = 80, flipped = false) => {
+    const safeH = Math.min(TUNING.COMPACT_HAZARD_MAX_U, Math.max(64, h));
     hazards.push(
       makeHazard({
         id: `${idPrefix}_${suffix}`,
         kind: 'stalactite',
         x,
-        y: anchorTop ? ceil : floor,
-        width: 44,
-        height: h,
-        anchorTop,
+        y: flipped ? yCenter + safeH * 0.5 : yCenter - safeH * 0.5,
+        width: 42,
+        height: safeH,
+        anchorTop: !flipped,
         oscPhase: phase,
       }),
     );
   };
 
-  const pushPendulum = (
+  const pushFloatingPendulum = (
     suffix: string,
     x: number,
-    anchorTop: boolean,
-    armLen: number,
-    swingAmp: number,
+    yCenter: number,
+    armLen = 64,
+    swingAmp = 0.28,
+    flipped = false,
   ) => {
+    const safeArm = Math.min(72, Math.max(54, armLen));
     hazards.push(
       makeHazard({
         id: `${idPrefix}_${suffix}`,
         kind: 'pendulum',
         x,
-        y: anchorTop ? ceil : floor,
-        width: 30,
-        height: Math.max(85, Math.min(240, armLen)),
-        anchorTop,
+        y: flipped ? yCenter + safeArm * 0.5 : yCenter - safeArm * 0.5,
+        width: 28,
+        height: safeArm,
+        anchorTop: !flipped,
         baseAngle: 0,
         swingAmp,
-        oscFreq: 1.2 * dyn,
+        oscFreq: 1.25 * dyn,
         oscPhase: phase,
       }),
     );
   };
 
-  const pushPulseRing = (suffix: string, x: number, yCenter: number, baseR: number, pulseAmp = 0.2) => {
-    const baseDiam = Math.max(44, baseR * 2);
+  const pushPulseRing = (suffix: string, x: number, yCenter: number, baseR: number, pulseAmp = 0.18) => {
+    const baseDiam = Math.min(72, Math.max(52, baseR * 2));
     hazards.push(
       makeHazard({
         id: `${idPrefix}_${suffix}`,
@@ -275,159 +272,175 @@ function buildEncounter(
         width: baseDiam,
         height: baseDiam,
         pulseAmp,
-        liveRadius: baseR,
+        liveRadius: baseDiam * 0.5,
         oscFreq: 1.85 * dyn,
         oscPhase: phase,
       }),
     );
   };
 
-  // Safe shard guide height offsets away from single sky hazards
+  /**
+   * Place 1 medium floating constellation set-piece framing [top, bot] with zero screen-filling walls:
+   * places compact 68–82u pieces above `top` and below `bot` + splits outer sky so `gapU` remains exact.
+   */
+  const pushFloatingConstellation = (
+    topEdge: number,
+    botEdge: number,
+    placePiece: (suffix: string, cy: number, pieceH: number, upperSide: boolean) => void,
+  ) => {
+    const pieceH = 68;
+    const half = pieceH * 0.5;
+    placePiece('u', topEdge - half, pieceH, true);
+    placePiece('l', botEdge + half, pieceH, false);
+
+    // Split outer sky pockets cleanly with exact gap spacing so intended corridor is always widest
+    const gapSpan = botEdge - topEdge;
+    const blockH = 64;
+    const outerTopSpan = topEdge - pieceH - ceil;
+    if (outerTopSpan >= gapSpan - 2) {
+      let count = 1;
+      while ((outerTopSpan - count * blockH) / (count + 1) >= gapSpan - 4 && count < 4) {
+        count++;
+      }
+      const g = (outerTopSpan - count * blockH) / (count + 1);
+      for (let k = 0; k < count; k++) {
+        const cy = ceil + g * (k + 1) + blockH * (k + 0.5);
+        pushCompactMono(`gt${k}`, spec.x, cy, blockH, 36, 0);
+      }
+    }
+    const outerBotSpan = floor - (botEdge + pieceH);
+    if (outerBotSpan >= gapSpan - 2) {
+      let count = 1;
+      while ((outerBotSpan - count * blockH) / (count + 1) >= gapSpan - 4 && count < 4) {
+        count++;
+      }
+      const g = (outerBotSpan - count * blockH) / (count + 1);
+      for (let k = 0; k < count; k++) {
+        const cy = botEdge + pieceH + g * (k + 1) + blockH * (k + 0.5);
+        pushCompactMono(`gb${k}`, spec.x, cy, blockH, 36, 0);
+      }
+    }
+  };
+
+  // Safe shard guide height offsets away from compact floating hazards
   let effCenter = center;
 
   switch (spec.arch) {
     case 'sky_mono': {
-      // Crisp compact floating pillar (108-136u tall) keeping multi-hazard open-sky lanes wide
-      const h = 108 + (idx % 3) * 14;
-      const y = Math.max(150, Math.min(820, spec.centerY));
-      pushCompactMono('m', spec.x, y, h, 34, idx % 3 === 1 ? 22 : 0);
-      effCenter = y <= 490 ? Math.min(720, y + h * 0.5 + 135) : Math.max(260, y - h * 0.5 - 135);
+      const h = 68 + (idx % 3) * 8; // 68..84u compact monolith
+      const y = Math.max(135, Math.min(845, spec.centerY));
+      const amp = idx % 2 === 1 ? Math.round(Math.min(44, Math.max(12, dyn * 22))) : 0;
+      pushCompactMono('m', spec.x, y, h, 36, amp);
+      effCenter = y <= 490 ? Math.min(720, y + h * 0.5 + 135) : Math.max(250, y - h * 0.5 - 135);
       break;
     }
 
     case 'sky_lshard': {
-      const h = 122;
-      const y = Math.max(170, Math.min(810, spec.centerY));
+      const h = 72 + (idx % 2) * 10; // 72..82u compact jelly crest
+      const y = Math.max(150, Math.min(820, spec.centerY));
       pushCompactLShard('l', spec.x, y, h, inUpperZone);
-      effCenter = y <= 490 ? Math.min(720, y + 165) : Math.max(260, y - 165);
+      effCenter = y <= 490 ? Math.min(720, y + 145) : Math.max(250, y - 145);
       break;
     }
 
     case 'sky_orb': {
-      const y = Math.max(115, Math.min(840, spec.centerY));
-      pushProjectile('o', 'orb', spec.x, y, 30, 185);
-      effCenter = y <= 490 ? Math.min(700, y + 165) : Math.max(270, y - 165);
+      const y = Math.max(115, Math.min(845, spec.centerY));
+      pushProjectile('o', 'orb', spec.x, y, 60, 155);
+      effCenter = y <= 490 ? Math.min(710, y + 150) : Math.max(260, y - 150);
       break;
     }
 
     case 'sky_cross': {
-      const diam = 104 + (idx % 2) * 12;
-      const y = Math.max(145, Math.min(820, spec.centerY));
-      pushSpinner('c', 'crystal_cross', spec.x, y, diam, idx % 2 === 0 ? 0.85 : -0.85, 10);
-      effCenter = y <= 490 ? Math.min(720, y + diam * 0.5 + 125) : Math.max(260, y - diam * 0.5 - 125);
+      const diam = 74 + (idx % 2) * 10; // 74..84u compact crystal pinwheel
+      const y = Math.max(140, Math.min(825, spec.centerY));
+      const amp = Math.round(10 + Math.max(0, dyn - 1.0) * 34);
+      pushSpinner('c', 'crystal_cross', spec.x, y, diam, idx % 2 === 0 ? 0.92 : -0.92, amp);
+      effCenter = y <= 490 ? Math.min(720, y + diam * 0.5 + 125) : Math.max(250, y - diam * 0.5 - 125);
       break;
     }
 
     case 'sky_petal': {
-      const diam = 106 + (idx % 2) * 12;
-      const y = Math.max(155, Math.min(815, spec.centerY));
-      pushSpinner('pt', 'twin_petal', spec.x, y, diam, idx % 2 === 0 ? 0.68 : -0.68, 12);
-      effCenter = y <= 490 ? Math.min(720, y + diam * 0.5 + 125) : Math.max(260, y - diam * 0.5 - 125);
+      const diam = 76 + (idx % 2) * 10; // 76..86u compact astral moth
+      const y = Math.max(145, Math.min(820, spec.centerY));
+      const amp = Math.round(12 + Math.max(0, dyn - 1.0) * 34);
+      pushSpinner('pt', 'twin_petal', spec.x, y, diam, idx % 2 === 0 ? 0.72 : -0.72, amp);
+      effCenter = y <= 490 ? Math.min(720, y + diam * 0.5 + 125) : Math.max(250, y - diam * 0.5 - 125);
       break;
     }
 
     case 'sky_stalactite': {
-      // Compact spire anchored at ceiling (stops ceiling cheese!) or floor
-      const anchorTop = inUpperZone;
-      const len = 175 + (idx % 3) * 22;
-      pushStalactite('s', spec.x, anchorTop, anchorTop ? ceil + len : floor - len);
-      effCenter = anchorTop ? Math.min(680, ceil + len + 165) : Math.max(300, floor - len - 165);
+      const y = Math.max(140, Math.min(830, spec.centerY));
+      const h = 76 + (idx % 2) * 8; // 76..84u compact floating spire
+      pushFloatingStalactite('s', spec.x, y, h, !inUpperZone);
+      effCenter = y <= 490 ? Math.min(710, y + 145) : Math.max(260, y - 145);
       break;
     }
 
     case 'sky_pendulum': {
-      const anchorTop = inUpperZone;
-      const arm = 152 + (idx % 3) * 18;
-      pushPendulum('p', spec.x, anchorTop, arm, 0.26);
-      effCenter = anchorTop ? Math.min(680, ceil + arm + 170) : Math.max(300, floor - arm - 170);
+      const y = Math.max(145, Math.min(820, spec.centerY));
+      const arm = 60 + (idx % 2) * 8; // 60..68u compact floating pendulum
+      pushFloatingPendulum('p', spec.x, y, arm, 0.28, !inUpperZone);
+      effCenter = y <= 490 ? Math.min(710, y + 150) : Math.max(260, y - 150);
       break;
     }
 
     case 'sky_pulse': {
-      const baseR = 40;
-      const y = Math.max(145, Math.min(820, spec.centerY));
-      pushPulseRing('pr', spec.x, y, baseR, 0.2);
-      effCenter = y <= 490 ? Math.min(720, y + 170) : Math.max(260, y - 170);
+      const baseR = 32; // 64u base -> ~75.5u max pulse <= 88u
+      const y = Math.max(140, Math.min(825, spec.centerY));
+      pushPulseRing('pr', spec.x, y, baseR, 0.18);
+      effCenter = y <= 490 ? Math.min(720, y + 150) : Math.max(260, y - 150);
       break;
     }
 
     case 'sky_comet': {
-      // Fast telegraphed comet keeping edge-of-seat dodge/throw adrenaline (D017)
-      const y = Math.max(105, Math.min(820, spec.centerY));
-      pushProjectile('cm', 'comet', spec.x, y, 30, 215);
-      effCenter = y <= 490 ? Math.min(680, y + 170) : Math.max(260, y - 170);
+      const y = Math.max(105, Math.min(825, spec.centerY));
+      pushProjectile('cm', 'comet', spec.x, y, 60, 175);
+      effCenter = y <= 490 ? Math.min(700, y + 155) : Math.max(260, y - 155);
       break;
     }
 
-    // ============ SIGNATURE SET-PIECES (Strictly <= 2 per level) ============
+    // ============ SINGLE MEDIUM FLOATING CONSTELLATION SET-PIECE (Strictly <= 1 per level) ============
     case 'sig_mono_gate':
-      pushSpanMono('t', spec.x, ceil, top, 36, 0);
-      pushSpanMono('b', spec.x, bot, floor, 36, 0);
+      pushFloatingConstellation(top, bot, (suf, cy, h) => pushCompactMono(suf, spec.x, cy, h, 36, 0));
       break;
 
     case 'sig_cross_gate': {
-      const sigBias = clampCorridor(inUpperZone ? 405 : 595, spec.gapU);
-      const tSpan = sigBias.top - ceil;
-      const bSpan = floor - sigBias.bot;
-      if (tSpan <= bSpan) {
-        const r = Math.max(48, Math.min(118, tSpan * 0.45));
-        pushSpinner('c', 'crystal_cross', spec.x, sigBias.top - r, r * 2, 0.85, 0);
-        pushSpanMono('b', spec.x, sigBias.bot, floor, 36, 0);
-      } else {
-        const r = Math.max(48, Math.min(118, bSpan * 0.45));
-        pushSpanMono('t', spec.x, ceil, sigBias.top, 36, 0);
-        pushSpinner('c', 'crystal_cross', spec.x, sigBias.bot + r, r * 2, -0.85, 0);
-      }
-      effCenter = sigBias.center;
+      pushFloatingConstellation(top, bot, (suf, cy, h, upper) =>
+        suf === 'u' || suf === 'l'
+          ? pushSpinner(suf, 'crystal_cross', spec.x, cy, Math.min(80, h), upper ? 0.9 : -0.9, 0)
+          : pushCompactMono(suf, spec.x, cy, h, 36, 0),
+      );
       break;
     }
 
     case 'sig_stal_pend_gate': {
-      const sigBias = clampCorridor(inUpperZone ? 405 : 595, spec.gapU);
-      const tSpan = sigBias.top - ceil;
-      const bSpan = floor - sigBias.bot;
-      if (tSpan <= bSpan) {
-        pushPendulum('p', spec.x, true, Math.max(105, tSpan - 15), 0.24);
-        pushStalactite('s', spec.x, false, sigBias.bot);
-      } else {
-        pushStalactite('s', spec.x, true, sigBias.top);
-        pushPendulum('p', spec.x, false, Math.max(105, bSpan - 15), 0.24);
-      }
-      effCenter = sigBias.center;
+      pushFloatingConstellation(top, bot, (suf, cy, h, upper) =>
+        suf === 'u'
+          ? pushFloatingPendulum(suf, spec.x, cy, 62, 0.24, false)
+          : suf === 'l'
+            ? pushFloatingStalactite(suf, spec.x, cy, h, true)
+            : pushFloatingStalactite(suf, spec.x, cy, h, !upper),
+      );
       break;
     }
 
     case 'sig_pulse_gate': {
-      const sigBias = clampCorridor(inUpperZone ? 405 : 595, spec.gapU);
-      const tSpan = sigBias.top - ceil;
-      const bSpan = floor - sigBias.bot;
-      if (tSpan <= bSpan) {
-        const maxR = Math.max(46, Math.min(116, tSpan * 0.45));
-        pushPulseRing('pr', spec.x, sigBias.top - maxR, maxR / 1.2, 0.2);
-        pushStalactite('s', spec.x, false, sigBias.bot);
-      } else {
-        const maxR = Math.max(46, Math.min(116, bSpan * 0.45));
-        pushStalactite('s', spec.x, true, sigBias.top);
-        pushPulseRing('pr', spec.x, sigBias.bot + maxR, maxR / 1.2, 0.2);
-      }
-      effCenter = sigBias.center;
+      pushFloatingConstellation(top, bot, (suf, cy, h, upper) =>
+        suf === 'u' || suf === 'l'
+          ? pushPulseRing(suf, spec.x, cy, 32, 0.16)
+          : pushFloatingStalactite(suf, spec.x, cy, h, !upper),
+      );
       break;
     }
 
     case 'sig_crown_gate': {
-      const sigBias = clampCorridor(inUpperZone ? 405 : 595, spec.gapU);
-      const tSpan = sigBias.top - ceil;
-      const bSpan = floor - sigBias.bot;
-      if (tSpan <= bSpan) {
-        const r = Math.max(48, Math.min(118, tSpan * 0.45));
-        pushSpinner('c', 'crystal_cross', spec.x, sigBias.top - r, r * 2, 0.92, 0);
-        pushStalactite('s', spec.x, false, sigBias.bot);
-      } else {
-        pushStalactite('s', spec.x, true, sigBias.top);
-        const r = Math.max(48, Math.min(118, bSpan * 0.45));
-        pushSpinner('c', 'crystal_cross', spec.x, sigBias.bot + r, r * 2, -0.92, 0);
-      }
-      effCenter = sigBias.center;
+      pushFloatingConstellation(top, bot, (suf, cy, h) =>
+        suf === 'u'
+          ? pushSpinner(suf, 'crystal_cross', spec.x, cy, 78, 0.95, 0)
+          : suf === 'l'
+            ? pushPulseRing(suf, spec.x, cy, 32, 0.16)
+            : pushCompactMono(suf, spec.x, cy, h, 36, 0),
+      );
       break;
     }
   }
@@ -436,9 +449,8 @@ function buildEncounter(
 }
 
 /**
- * Generate rhythmic open-sky Sawtooth encounters with 1–2 signature set-pieces,
- * guaranteed >= 100m runway (150m on L1), and wide alternating sky heights (including
- * upper-sky sentinels to prevent `-220u` ceiling cheese).
+ * Generate rhythmic open-sky Sawtooth encounters with 1 medium floating constellation set-piece,
+ * guaranteed >= 52m runway (75m on L1), and wide alternating sky heights.
  */
 function buildOpenSkyEncounters(opts: {
   count: number;
@@ -450,7 +462,7 @@ function buildOpenSkyEncounters(opts: {
   phaseOffset: number;
   skyArchs: readonly Archetype[];
   sigArch: Archetype;
-  sigCount: 1 | 2;
+  sigCount: 1;
   dynScale?: number;
   midlineKeepOut?: number;
 }): EncounterSpec[] {
@@ -464,54 +476,56 @@ function buildOpenSkyEncounters(opts: {
     phaseOffset,
     skyArchs,
     sigArch,
-    sigCount,
+    sigCount: _sigCount,
     dynScale = 1,
     midlineKeepOut = 0,
   } = opts;
 
   const out: EncounterSpec[] = [];
   const stepX = count > 1 ? (endX - startX) / (count - 1) : 0;
-  const sigIndices = new Set<number>(
-    sigCount === 1
-      ? [Math.round((count - 1) * 0.62)]
-      : [Math.round((count - 1) * 0.42), Math.round((count - 1) * 0.78)],
-  );
+  const sigIndices = new Set<number>([Math.round((count - 1) * 0.62)]);
 
   for (let i = 0; i < count; i++) {
     const t = count > 1 ? i / (count - 1) : 0;
     const x = Math.round(startX + i * stepX);
     const isSig = sigIndices.has(i);
+    const isBeforeSig = sigIndices.has(i + 1);
     const wasPrevSig = sigIndices.has(i - 1);
     const prevSpec = out.length > 0 ? out[out.length - 1] : null;
     // Smooth cosmic sine-wave height modulation (L1 keeps a wide midline sightline; L2+ weave naturally across all lanes)
     const rawSin = Math.sin(i * waveFreq + phaseOffset);
     const sign = rawSin >= 0 ? 1 : -1;
-    // Keep first three obstacles after runway off-midline so <5s early churn walls never occur
-    const keepOut = Math.max(midlineKeepOut, i === 0 ? 0.62 : i === 1 ? 0.48 : i === 2 ? 0.38 : 0);
+    // Keep first three obstacles after runway clearly off-midline so <5s early deaths stay <= 10%
+    const keepOut = Math.max(midlineKeepOut, i === 0 ? 0.82 : i === 1 ? 0.68 : i === 2 ? 0.54 : 0);
     const shapedMag = keepOut > 0
       ? Math.max(keepOut, Math.pow(Math.abs(rawSin), 0.72))
       : Math.abs(rawSin);
     let centerY: number;
     if (isSig) {
-      // Smoothly place signature gate on the side of the sky the traveler just cleared (never a sudden 400u whip wall)
-      const prevHazardUpper = (prevSpec?.centerY ?? 490) <= 490;
-      const gateUpper = !prevHazardUpper; // since obstacle at upper sky clears below (lower), gate opens lower-mid
-      centerY = sigArch === 'sig_mono_gate'
-        ? (gateUpper ? 455 : 545)
-        : (gateUpper ? 405 : 595);
+      // Open the constellation directly along the sky lane cleared by prevSpec (exact split guarantees no decoy gap!)
+      const prevInUpper = (prevSpec?.centerY ?? 490) <= 490;
+      centerY = prevInUpper ? 605 : 385;
+    } else if (isBeforeSig) {
+      // Align pre-signature sky lane smoothly so incoming trajectory enters the center of the signature gate
+      centerY = sign < 0 ? 245 : 735;
     } else if (wasPrevSig && prevSpec) {
-      // Place next obstacle in opposite half from the gate exit lane so the gate exit stays wide open!
-      const exitedUpper = prevSpec.centerY <= 490;
-      centerY = exitedUpper ? Math.round(490 + waveAmpU * 0.85) : Math.round(490 - waveAmpU * 0.85);
+      const gateWasUpper = prevSpec.centerY <= 490;
+      centerY = gateWasUpper ? 730 : 250;
     } else {
       centerY = Math.round(490 + sign * shapedMag * waveAmpU * (0.82 + 0.18 * t));
+    }
+
+    const arch = isSig ? sigArch : skyArchs[i % skyArchs.length];
+    const minMidOffset = 58;
+    if (!isSig && !isBeforeSig && !wasPrevSig && Math.abs(centerY - 490) < minMidOffset) {
+      centerY = centerY >= 490 ? 490 + minMidOffset + 8 : 490 - minMidOffset - 8;
     }
 
     out.push({
       x,
       centerY,
       gapU: sigGapU,
-      arch: isSig ? sigArch : skyArchs[i % skyArchs.length],
+      arch,
       dynScale,
     });
   }
@@ -527,40 +541,40 @@ const HANDCRAFTED_BLUEPRINTS: readonly LevelBlueprint[] = [
     levelNumber: 1, dimensionId: 1, stage: 1, lengthM: 550,
     // L1: >= 75m (~2.6s) immediate action runway, target 85-95%
     encounters: buildOpenSkyEncounters({
-      count: 9, startX: 840, endX: 4950,
-      sigGapU: 255, waveAmpU: 205, waveFreq: 1.05, phaseOffset: -1.35,
-      skyArchs: ['sky_mono'],
-      sigArch: 'sig_mono_gate', sigCount: 1, dynScale: 0.85, midlineKeepOut: 0.68,
+      count: 9, startX: 820, endX: 4980,
+      sigGapU: 204, waveAmpU: 180, waveFreq: 0.92, phaseOffset: -1.35,
+      skyArchs: ['sky_mono', 'sky_lshard'],
+      sigArch: 'sig_mono_gate', sigCount: 1, dynScale: 0.88, midlineKeepOut: 0.66,
     }),
   },
   {
     levelNumber: 2, dimensionId: 1, stage: 2, lengthM: 600,
     // Target 50-60%
     encounters: buildOpenSkyEncounters({
-      count: 19, startX: 600, endX: 5540,
-      sigGapU: 144, waveAmpU: 245, waveFreq: 1.45, phaseOffset: -1.1,
-      skyArchs: ['sky_mono', 'sky_lshard', 'sky_orb', 'sky_mono'],
-      sigArch: 'sig_mono_gate', sigCount: 2, dynScale: 1.08, midlineKeepOut: 0.50,
+      count: 15, startX: 590, endX: 5560,
+      sigGapU: 142, waveAmpU: 140, waveFreq: 1.26, phaseOffset: -1.0,
+      skyArchs: ['sky_mono', 'sky_orb', 'sky_lshard', 'sky_mono'],
+      sigArch: 'sig_mono_gate', sigCount: 1, dynScale: 1.42, midlineKeepOut: 0.22,
     }),
   },
   {
     levelNumber: 3, dimensionId: 1, stage: 3, lengthM: 640,
     // Target 40-50%
     encounters: buildOpenSkyEncounters({
-      count: 23, startX: 600, endX: 5940,
-      sigGapU: 124, waveAmpU: 260, waveFreq: 1.62, phaseOffset: -1.1,
-      skyArchs: ['sky_mono', 'sky_orb', 'sky_lshard', 'sky_mono'],
-      sigArch: 'sig_mono_gate', sigCount: 2, dynScale: 1.20, midlineKeepOut: 0.34,
+      count: 17, startX: 590, endX: 5940,
+      sigGapU: 140, waveAmpU: 156, waveFreq: 1.24, phaseOffset: -1.1,
+      skyArchs: ['sky_mono', 'sky_orb', 'sky_lshard', 'sky_orb'],
+      sigArch: 'sig_mono_gate', sigCount: 1, dynScale: 1.50, midlineKeepOut: 0.14,
     }),
   },
   {
     levelNumber: 4, dimensionId: 1, stage: 4, lengthM: 680,
     // Target 28-38%
     encounters: buildOpenSkyEncounters({
-      count: 25, startX: 595, endX: 6340,
-      sigGapU: 142, waveAmpU: 208, waveFreq: 1.97, phaseOffset: -1.1,
+      count: 19, startX: 590, endX: 6340,
+      sigGapU: 128, waveAmpU: 166, waveFreq: 1.40, phaseOffset: -1.25,
       skyArchs: ['sky_orb', 'sky_lshard', 'sky_orb', 'sky_mono'],
-      sigArch: 'sig_mono_gate', sigCount: 2, dynScale: 1.54, midlineKeepOut: 0.0,
+      sigArch: 'sig_mono_gate', sigCount: 1, dynScale: 1.72, midlineKeepOut: 0.16,
     }),
   },
 
@@ -569,40 +583,40 @@ const HANDCRAFTED_BLUEPRINTS: readonly LevelBlueprint[] = [
     levelNumber: 5, dimensionId: 2, stage: 1, lengthM: 575,
     // Target 65-75%
     encounters: buildOpenSkyEncounters({
-      count: 17, startX: 600, endX: 5280,
-      sigGapU: 150, waveAmpU: 240, waveFreq: 1.40, phaseOffset: -1.15,
-      skyArchs: ['sky_cross', 'sky_mono', 'sky_lshard', 'sky_mono'],
-      sigArch: 'sig_cross_gate', sigCount: 1, dynScale: 1.02, midlineKeepOut: 0.56,
+      count: 13, startX: 595, endX: 5300,
+      sigGapU: 147, waveAmpU: 142, waveFreq: 0.98, phaseOffset: -0.35,
+      skyArchs: ['sky_cross', 'sky_mono', 'sky_lshard', 'sky_petal'],
+      sigArch: 'sig_cross_gate', sigCount: 1, dynScale: 1.25, midlineKeepOut: 0.22,
     }),
   },
   {
     levelNumber: 6, dimensionId: 2, stage: 2, lengthM: 625,
     // Target 50-60%
     encounters: buildOpenSkyEncounters({
-      count: 20, startX: 600, endX: 5780,
-      sigGapU: 135, waveAmpU: 252, waveFreq: 1.48, phaseOffset: -1.1,
-      skyArchs: ['sky_cross', 'sky_mono', 'sky_orb', 'sky_petal'],
-      sigArch: 'sig_cross_gate', sigCount: 2, dynScale: 1.12, midlineKeepOut: 0.44,
+      count: 16, startX: 595, endX: 5780,
+      sigGapU: 150, waveAmpU: 190, waveFreq: 1.08, phaseOffset: -0.25,
+      skyArchs: ['sky_cross', 'sky_orb', 'sky_petal', 'sky_lshard'],
+      sigArch: 'sig_cross_gate', sigCount: 1, dynScale: 1.40, midlineKeepOut: 0.22,
     }),
   },
   {
     levelNumber: 7, dimensionId: 2, stage: 3, lengthM: 675,
     // Target 40-50%
     encounters: buildOpenSkyEncounters({
-      count: 23, startX: 595, endX: 6280,
-      sigGapU: 136, waveAmpU: 236, waveFreq: 1.58, phaseOffset: -1.1,
+      count: 18, startX: 590, endX: 6280,
+      sigGapU: 131, waveAmpU: 134, waveFreq: 1.38, phaseOffset: -0.60,
       skyArchs: ['sky_cross', 'sky_petal', 'sky_orb', 'sky_lshard'],
-      sigArch: 'sig_cross_gate', sigCount: 2, dynScale: 1.28, midlineKeepOut: 0.03,
+      sigArch: 'sig_cross_gate', sigCount: 1, dynScale: 1.65, midlineKeepOut: 0.10,
     }),
   },
   {
     levelNumber: 8, dimensionId: 2, stage: 4, lengthM: 710,
     // Target 28-38%
     encounters: buildOpenSkyEncounters({
-      count: 25, startX: 595, endX: 6640,
-      sigGapU: 138, waveAmpU: 244, waveFreq: 1.72, phaseOffset: -1.1,
-      skyArchs: ['sky_cross', 'sky_lshard', 'sky_orb', 'sky_mono'],
-      sigArch: 'sig_cross_gate', sigCount: 2, dynScale: 1.30, midlineKeepOut: 0.02,
+      count: 20, startX: 590, endX: 6640,
+      sigGapU: 130, waveAmpU: 152, waveFreq: 1.52, phaseOffset: -1.1,
+      skyArchs: ['sky_cross', 'sky_orb', 'sky_petal', 'sky_orb'],
+      sigArch: 'sig_cross_gate', sigCount: 1, dynScale: 1.76, midlineKeepOut: 0.0,
     }),
   },
 
@@ -611,40 +625,40 @@ const HANDCRAFTED_BLUEPRINTS: readonly LevelBlueprint[] = [
     levelNumber: 9, dimensionId: 3, stage: 1, lengthM: 600,
     // Target 65-75%
     encounters: buildOpenSkyEncounters({
-      count: 20, startX: 600, endX: 5520,
-      sigGapU: 136, waveAmpU: 248, waveFreq: 1.48, phaseOffset: -1.1,
-      skyArchs: ['sky_pendulum', 'sky_cross', 'sky_orb', 'sky_cross'],
-      sigArch: 'sig_stal_pend_gate', sigCount: 1, dynScale: 1.14, midlineKeepOut: 0.44,
+      count: 14, startX: 595, endX: 5520,
+      sigGapU: 148, waveAmpU: 164, waveFreq: 0.98, phaseOffset: -1.1,
+      skyArchs: ['sky_pendulum', 'sky_stalactite', 'sky_cross', 'sky_orb'],
+      sigArch: 'sig_stal_pend_gate', sigCount: 1, dynScale: 1.24, midlineKeepOut: 0.20,
     }),
   },
   {
     levelNumber: 10, dimensionId: 3, stage: 2, lengthM: 650,
     // Target 50-60%
     encounters: buildOpenSkyEncounters({
-      count: 23, startX: 600, endX: 6000,
-      sigGapU: 126, waveAmpU: 248, waveFreq: 1.56, phaseOffset: -1.1,
+      count: 17, startX: 595, endX: 6000,
+      sigGapU: 145, waveAmpU: 168, waveFreq: 1.22, phaseOffset: -1.35,
       skyArchs: ['sky_pendulum', 'sky_cross', 'sky_petal', 'sky_orb'],
-      sigArch: 'sig_stal_pend_gate', sigCount: 2, dynScale: 1.20, midlineKeepOut: 0.16,
+      sigArch: 'sig_stal_pend_gate', sigCount: 1, dynScale: 1.38, midlineKeepOut: 0.24,
     }),
   },
   {
     levelNumber: 11, dimensionId: 3, stage: 3, lengthM: 700,
-    // L11 Target 40-50% (Zero churn wall)
+    // Target 40-50%
     encounters: buildOpenSkyEncounters({
-      count: 26, startX: 595, endX: 6500,
-      sigGapU: 124, waveAmpU: 242, waveFreq: 2.04, phaseOffset: 0.3,
-      skyArchs: ['sky_pendulum', 'sky_cross', 'sky_petal', 'sky_orb'],
-      sigArch: 'sig_stal_pend_gate', sigCount: 2, dynScale: 1.30, midlineKeepOut: 0.08,
+      count: 19, startX: 590, endX: 6500,
+      sigGapU: 135, waveAmpU: 154, waveFreq: 1.32, phaseOffset: -1.30,
+      skyArchs: ['sky_pendulum', 'sky_stalactite', 'sky_petal', 'sky_orb'],
+      sigArch: 'sig_stal_pend_gate', sigCount: 1, dynScale: 1.56, midlineKeepOut: 0.26,
     }),
   },
   {
     levelNumber: 12, dimensionId: 3, stage: 4, lengthM: 740,
-    // L12 Target 28-38%
+    // Target 28-38%
     encounters: buildOpenSkyEncounters({
-      count: 29, startX: 595, endX: 6900,
-      sigGapU: 118, waveAmpU: 242, waveFreq: 2.24, phaseOffset: -0.4,
-      skyArchs: ['sky_cross', 'sky_petal', 'sky_orb', 'sky_cross'],
-      sigArch: 'sig_stal_pend_gate', sigCount: 2, dynScale: 1.44, midlineKeepOut: 0.08,
+      count: 20, startX: 590, endX: 6900,
+      sigGapU: 127, waveAmpU: 158, waveFreq: 1.44, phaseOffset: -1.1,
+      skyArchs: ['sky_cross', 'sky_petal', 'sky_orb', 'sky_pendulum'],
+      sigArch: 'sig_stal_pend_gate', sigCount: 1, dynScale: 1.72, midlineKeepOut: 0.16,
     }),
   },
 
@@ -653,40 +667,40 @@ const HANDCRAFTED_BLUEPRINTS: readonly LevelBlueprint[] = [
     levelNumber: 13, dimensionId: 4, stage: 1, lengthM: 625,
     // Target 65-75%
     encounters: buildOpenSkyEncounters({
-      count: 19, startX: 600, endX: 5760,
-      sigGapU: 128, waveAmpU: 222, waveFreq: 1.36, phaseOffset: -1.1,
-      skyArchs: ['sky_pulse', 'sky_comet', 'sky_pulse', 'sky_comet'],
-      sigArch: 'sig_pulse_gate', sigCount: 1, dynScale: 1.18, midlineKeepOut: 0.0,
+      count: 15, startX: 595, endX: 5760,
+      sigGapU: 152, waveAmpU: 174, waveFreq: 0.98, phaseOffset: -1.1,
+      skyArchs: ['sky_pulse', 'sky_comet', 'sky_pulse', 'sky_cross'],
+      sigArch: 'sig_pulse_gate', sigCount: 1, dynScale: 1.22, midlineKeepOut: 0.26,
     }),
   },
   {
     levelNumber: 14, dimensionId: 4, stage: 2, lengthM: 675,
     // Target 50-60%
     encounters: buildOpenSkyEncounters({
-      count: 22, startX: 600, endX: 6240,
-      sigGapU: 126, waveAmpU: 238, waveFreq: 1.44, phaseOffset: -1.1,
-      skyArchs: ['sky_pulse', 'sky_comet', 'sky_pulse', 'sky_comet'],
-      sigArch: 'sig_pulse_gate', sigCount: 2, dynScale: 1.20, midlineKeepOut: 0.01,
+      count: 18, startX: 595, endX: 6240,
+      sigGapU: 136, waveAmpU: 146, waveFreq: 1.36, phaseOffset: -0.7,
+      skyArchs: ['sky_pulse', 'sky_comet', 'sky_cross', 'sky_comet'],
+      sigArch: 'sig_pulse_gate', sigCount: 1, dynScale: 1.52, midlineKeepOut: 0.16,
     }),
   },
   {
     levelNumber: 15, dimensionId: 4, stage: 3, lengthM: 725,
     // Target 40-50%
     encounters: buildOpenSkyEncounters({
-      count: 25, startX: 595, endX: 6740,
-      sigGapU: 119, waveAmpU: 236, waveFreq: 1.76, phaseOffset: -1.1,
+      count: 20, startX: 590, endX: 6740,
+      sigGapU: 131, waveAmpU: 164, waveFreq: 1.40, phaseOffset: -1.35,
       skyArchs: ['sky_orb', 'sky_petal', 'sky_pulse', 'sky_comet'],
-      sigArch: 'sig_pulse_gate', sigCount: 2, dynScale: 1.27, midlineKeepOut: 0.0,
+      sigArch: 'sig_pulse_gate', sigCount: 1, dynScale: 1.60, midlineKeepOut: 0.14,
     }),
   },
   {
     levelNumber: 16, dimensionId: 4, stage: 4, lengthM: 770,
     // Target 28-38%
     encounters: buildOpenSkyEncounters({
-      count: 29, startX: 595, endX: 7200,
-      sigGapU: 120, waveAmpU: 254, waveFreq: 1.76, phaseOffset: -1.1,
+      count: 22, startX: 590, endX: 7200,
+      sigGapU: 124, waveAmpU: 140, waveFreq: 1.54, phaseOffset: -1.1,
       skyArchs: ['sky_comet', 'sky_pulse', 'sky_comet', 'sky_cross'],
-      sigArch: 'sig_pulse_gate', sigCount: 2, dynScale: 1.38, midlineKeepOut: 0.0,
+      sigArch: 'sig_pulse_gate', sigCount: 1, dynScale: 1.82, midlineKeepOut: 0.08,
     }),
   },
 
@@ -695,43 +709,95 @@ const HANDCRAFTED_BLUEPRINTS: readonly LevelBlueprint[] = [
     levelNumber: 17, dimensionId: 5, stage: 1, lengthM: 650,
     // Target 65-75%
     encounters: buildOpenSkyEncounters({
-      count: 20, startX: 600, endX: 5980,
-      sigGapU: 130, waveAmpU: 234, waveFreq: 1.86, phaseOffset: -1.1,
+      count: 17, startX: 595, endX: 5980,
+      sigGapU: 152, waveAmpU: 192, waveFreq: 0.96, phaseOffset: -1.1,
       skyArchs: ['sky_cross', 'sky_pendulum', 'sky_pulse', 'sky_comet'],
-      sigArch: 'sig_crown_gate', sigCount: 1, dynScale: 1.18, midlineKeepOut: 0.06,
+      sigArch: 'sig_crown_gate', sigCount: 1, dynScale: 1.20, midlineKeepOut: 0.32,
     }),
   },
   {
     levelNumber: 18, dimensionId: 5, stage: 2, lengthM: 700,
     // Target 50-60%
     encounters: buildOpenSkyEncounters({
-      count: 24, startX: 600, endX: 6480,
-      sigGapU: 138, waveAmpU: 248, waveFreq: 1.94, phaseOffset: -1.1,
+      count: 19, startX: 595, endX: 6480,
+      sigGapU: 146, waveAmpU: 188, waveFreq: 1.10, phaseOffset: -1.15,
       skyArchs: ['sky_petal', 'sky_comet', 'sky_pendulum', 'sky_pulse'],
-      sigArch: 'sig_crown_gate', sigCount: 2, dynScale: 1.24, midlineKeepOut: 0.16,
+      sigArch: 'sig_crown_gate', sigCount: 1, dynScale: 1.40, midlineKeepOut: 0.18,
     }),
   },
   {
     levelNumber: 19, dimensionId: 5, stage: 3, lengthM: 750,
     // Target 40-50%
     encounters: buildOpenSkyEncounters({
-      count: 27, startX: 595, endX: 6960,
-      sigGapU: 149, waveAmpU: 232, waveFreq: 1.76, phaseOffset: 0.2,
+      count: 21, startX: 590, endX: 6960,
+      sigGapU: 132, waveAmpU: 154, waveFreq: 1.28, phaseOffset: -1.1,
       skyArchs: ['sky_comet', 'sky_cross', 'sky_pendulum', 'sky_pulse'],
-      sigArch: 'sig_crown_gate', sigCount: 2, dynScale: 1.37, midlineKeepOut: 0.0,
+      sigArch: 'sig_crown_gate', sigCount: 1, dynScale: 1.60, midlineKeepOut: 0.02,
     }),
   },
   {
     levelNumber: 20, dimensionId: 5, stage: 4, lengthM: 800,
     // Target 28-38%
     encounters: buildOpenSkyEncounters({
-      count: 31, startX: 595, endX: 7460,
-      sigGapU: 119, waveAmpU: 244, waveFreq: 1.72, phaseOffset: 0.4,
+      count: 24, startX: 590, endX: 7460,
+      sigGapU: 126, waveAmpU: 176, waveFreq: 1.44, phaseOffset: -1.15,
       skyArchs: ['sky_comet', 'sky_petal', 'sky_pendulum', 'sky_pulse'],
-      sigArch: 'sig_crown_gate', sigCount: 2, dynScale: 1.41, midlineKeepOut: 0.01,
+      sigArch: 'sig_crown_gate', sigCount: 1, dynScale: 1.72, midlineKeepOut: 0.16,
     }),
   },
 ];
+
+function pointClearOfHazards(x: number, y: number, hazards: readonly Hazard[], minDistU: number): boolean {
+  for (let i = 0; i < hazards.length; i++) {
+    const h = hazards[i];
+    const hx = h.meetX ?? h.x;
+    let hy = h.baseY;
+    if (h.kind === 'stalactite') {
+      const dir = h.anchorTop === false ? -1 : 1;
+      hy = h.y + dir * h.height * 0.5;
+    } else if (h.kind === 'pendulum') {
+      const dir = h.anchorTop === false ? -1 : 1;
+      hy = h.y + dir * h.height * 0.65;
+    }
+    const halfX = h.width * 0.5 + (h.kind === 'pendulum' ? h.height * Math.sin(h.swingAmp ?? 0.25) : 0);
+    const halfY =
+      (h.kind === 'crystal_cross' || h.kind === 'twin_petal'
+        ? h.width * 0.5
+        : h.kind === 'pulse_ring'
+          ? h.width * 0.5 * (1 + (h.pulseAmp ?? 0))
+          : h.height * 0.5) + (h.oscAmp ?? 0);
+    const dx = Math.max(0, Math.abs(x - hx) - halfX);
+    const dy = Math.max(0, Math.abs(y - hy) - halfY);
+    if (Math.hypot(dx, dy) < minDistU) return false;
+  }
+  return true;
+}
+
+function nudgeToClearSky(
+  x: number,
+  prefY: number,
+  hazards: readonly Hazard[],
+  minDistU: number,
+  minY: number,
+  maxY: number,
+): { x: number; y: number } {
+  if (pointClearOfHazards(x, prefY, hazards, minDistU)) {
+    return { x, y: prefY };
+  }
+  const offsets = [90, -90, 150, -150, 220, -220, 290, -290];
+  for (const dy of offsets) {
+    const cy = Math.max(minY, Math.min(maxY, prefY + dy));
+    if (pointClearOfHazards(x, cy, hazards, minDistU)) {
+      return { x, y: cy };
+    }
+  }
+  for (const dx of [110, -110, 180, -180]) {
+    if (pointClearOfHazards(x + dx, prefY, hazards, minDistU)) {
+      return { x: x + dx, y: prefY };
+    }
+  }
+  return { x, y: prefY };
+}
 
 function buildFromEncounters(params: {
   levelNumber: number;
@@ -746,6 +812,7 @@ function buildFromEncounters(params: {
   const lengthUnits = lengthM * TUNING.UNITS_PER_METER;
   const hazards: Hazard[] = [];
   const shards: ResonanceShard[] = [];
+  const lanterns: CrystalLantern[] = [];
 
   if (levelNumber === 1) {
     const onboardingArcs: [number, number][] = [
@@ -777,25 +844,114 @@ function buildFromEncounters(params: {
   encounters.forEach((spec, idx) => {
     const built = buildEncounter(`l${levelNumber}_e${idx + 1}`, spec, idx, hazards);
     // Invite high parabolic sky throws every other non-signature beat
-    const shardY =
+    const rawShardY =
       !spec.arch.startsWith('sig_') && idx % 2 === 1
         ? Math.max(95, built.centerY - 120)
         : Math.max(110, Math.min(890, built.centerY));
+    const safeShard = nudgeToClearSky(built.x, rawShardY, hazards, 66, 85, 895);
     shards.push({
       id: `l${levelNumber}_s${idx + 1}`,
-      x: built.x,
-      y: shardY,
+      x: safeShard.x,
+      y: safeShard.y,
       radius: TUNING.SHARD_RADIUS_U,
       collected: false,
       pulsePhase: idx * 0.75,
     });
   });
 
+  // Sparse compact high-altitude hazards above y = 0 (D017 risk/reward stratosphere + zero sky-cheese)
+  if (levelNumber >= 2) {
+    const hiCount: number = 4;
+    const hiStart = Math.max(960, (encounters[0]?.x ?? 600) + 340);
+    const hiEnd = lengthUnits - 460;
+    const hiAlts = [-58, -32, -84, -46];
+    for (let k = 0; k < hiCount; k++) {
+      const frac = hiCount === 1 ? 0.5 : k / (hiCount - 1);
+      const hx = Math.round(hiStart + frac * (hiEnd - hiStart));
+      const hy = hiAlts[(k + levelNumber) % hiAlts.length];
+      hazards.push(
+        makeHazard({
+          id: `l${levelNumber}_hi_${k + 1}`,
+          kind: dimensionId === 4 && k === 3 ? 'pulse_ring' : 'monolith',
+          x: hx,
+          y: hy,
+          width: dimensionId === 4 && k === 3 ? 72 : 86,
+          height: dimensionId === 4 && k === 3 ? 72 : 64,
+          pulseAmp: dimensionId === 4 && k === 3 ? 0.22 : undefined,
+          liveRadius: dimensionId === 4 && k === 3 ? 36 : undefined,
+          oscAmp: 46,
+          oscFreq: 1.48,
+          oscPhase: k * 1.35,
+          highAltitude: true,
+        }),
+      );
+    }
+  }
+
+  // Final pass guaranteeing every shard keeps >= 62u distance from all hazards (54u magnet clarity)
+  for (const s of shards) {
+    const clr = nudgeToClearSky(s.x, s.y, hazards, 64, 75, 900);
+    s.x = clr.x;
+    s.y = clr.y;
+  }
+
+  // Original Companion Rescue Mechanic (D017): 1-2 Crystal Lanterns in optional high/low sky pockets
+  if (levelNumber === 1) {
+    const pos = nudgeToClearSky(Math.round(lengthUnits * 0.52), 135, hazards, 95, 70, 240);
+    lanterns.push({
+      id: `l1_lantern_1`,
+      x: pos.x,
+      y: pos.y,
+      radius: TUNING.LANTERN_RADIUS_U,
+      rescued: false,
+      pulsePhase: 0.4,
+      pocket: 'high',
+    });
+  } else {
+    const highPos = nudgeToClearSky(
+      Math.round(lengthUnits * 0.36),
+      -70,
+      hazards,
+      98,
+      -170,
+      90,
+    );
+    const lowPos = nudgeToClearSky(
+      Math.round(lengthUnits * 0.72),
+      810,
+      hazards,
+      98,
+      710,
+      860,
+    );
+    lanterns.push(
+      {
+        id: `l${levelNumber}_lantern_1`,
+        x: highPos.x,
+        y: highPos.y,
+        radius: TUNING.LANTERN_RADIUS_U,
+        rescued: false,
+        pulsePhase: 0.3,
+        pocket: 'high',
+      },
+      {
+        id: `l${levelNumber}_lantern_2`,
+        x: lowPos.x,
+        y: lowPos.y,
+        radius: TUNING.LANTERN_RADIUS_U,
+        rescued: false,
+        pulsePhase: 1.7,
+        pocket: 'low',
+      },
+    );
+  }
+
   const portalApproachX = lengthUnits - 220;
+  const finClear = nudgeToClearSky(portalApproachX, 500, hazards, 66, 200, 800);
   shards.push({
     id: `l${levelNumber}_fin`,
-    x: portalApproachX,
-    y: 500,
+    x: finClear.x,
+    y: finClear.y,
     radius: TUNING.SHARD_RADIUS_U,
     collected: false,
     pulsePhase: 2.1,
@@ -804,8 +960,8 @@ function buildFromEncounters(params: {
   const portal: PortalState = {
     x: lengthUnits,
     y: TUNING.WORLD_HEIGHT * 0.5,
-    height: TUNING.PORTAL_HEIGHT,
-    pullRadius: TUNING.PORTAL_PULL_RADIUS,
+    height: TUNING.WORLD_HEIGHT,
+    pullRadius: 0,
     entered: false,
     warpProgress: 0,
   };
@@ -821,6 +977,7 @@ function buildFromEncounters(params: {
     lengthUnits,
     hazards,
     shards,
+    lanterns,
     portal,
     spawnX: 0,
     spawnY: 460,
@@ -828,25 +985,29 @@ function buildFromEncounters(params: {
 }
 
 /**
- * Zero-Death Tension-Release Bonus Rift (appears after every 3rd level: L3, L6, L9, ...).
+ * Zero-Death Tension-Release Bonus Rift (450m, 3 stacked horizontal rows at comfortable cruise altitudes — D017).
+ * With 54u magnetic pickup halo, gliding straight through the center lane harvests all 3 rows effortlessly.
  */
 export function createBonusRift(afterLevel: number): LevelDefinition {
   const lengthM = TUNING.BONUS_RIFT_LENGTH_M;
   const lengthUnits = lengthM * TUNING.UNITS_PER_METER;
   const shards: ResonanceShard[] = [];
-  const count = 36;
-  for (let i = 0; i < count; i++) {
-    const frac = (i + 1) / (count + 2);
-    const x = Math.round(380 + frac * (lengthUnits - 640));
-    const y = Math.round(500 + Math.sin(i * 0.55 + afterLevel * 0.7) * 210);
-    shards.push({
-      id: `bonus_${afterLevel}_s${i + 1}`,
-      x,
-      y,
-      radius: TUNING.SHARD_RADIUS_U,
-      collected: false,
-      pulsePhase: i * 0.45,
-    });
+  const cols = 20;
+  const rowOffsets = [-44, 0, 44] as const;
+  for (let c = 0; c < cols; c++) {
+    const frac = c / (cols - 1);
+    const x = Math.round(420 + frac * (lengthUnits - 800));
+    const plateauY = c < 7 ? 450 : c < 14 ? 530 : 460;
+    for (let r = 0; r < rowOffsets.length; r++) {
+      shards.push({
+        id: `bonus_${afterLevel}_c${c + 1}_r${r + 1}`,
+        x,
+        y: plateauY + rowOffsets[r],
+        radius: TUNING.SHARD_RADIUS_U,
+        collected: false,
+        pulsePhase: c * 0.35 + r * 0.4,
+      });
+    }
   }
 
   return {
@@ -860,16 +1021,17 @@ export function createBonusRift(afterLevel: number): LevelDefinition {
     lengthUnits,
     hazards: [],
     shards,
+    lanterns: [],
     portal: {
       x: lengthUnits,
       y: TUNING.WORLD_HEIGHT * 0.5,
-      height: TUNING.PORTAL_HEIGHT,
-      pullRadius: TUNING.PORTAL_PULL_RADIUS,
+      height: TUNING.WORLD_HEIGHT,
+      pullRadius: 0,
       entered: false,
       warpProgress: 0,
     },
     spawnX: 0,
-    spawnY: 480,
+    spawnY: 460,
   };
 }
 
@@ -910,11 +1072,7 @@ export function createProceduralLevel(levelNumber: number, explicitSeed?: number
 
   const skyPool = skyPoolByDim[dimensionId];
   const sigArch = sigByDim[dimensionId];
-  const sigIndices = new Set<number>(
-    stage <= 2
-      ? [Math.round((count - 1) * 0.62)]
-      : [Math.round((count - 1) * 0.42), Math.round((count - 1) * 0.78)],
-  );
+  const sigIndices = new Set<number>([Math.round((count - 1) * 0.62)]);
 
   const startX = 600; // Strictly >= 52m crisp Draw-The-Line action runway (D017)
   const endX = lengthM * TUNING.UNITS_PER_METER - 400;

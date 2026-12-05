@@ -178,9 +178,10 @@ export function worldToScreen(
   worldY: number,
   cameraX: number,
   layout: LayoutMetrics,
+  cameraY = 0,
 ): { x: number; y: number } {
   return {
     x: layout.playfield.x + (worldX - cameraX) * layout.worldScale,
-    y: layout.playfield.y + worldY * layout.worldScale,
+    y: layout.playfield.y + (worldY - cameraY) * layout.worldScale,
   };
 }

@@ -14,6 +14,7 @@ export interface BotTrialResult {
   boundaryDeath: 'ceiling' | 'floor' | null;
   strokesCreated: number;
   segmentsCreated: number;
+  shardsCollected: number;
   antiCheatOk: boolean;
 }
 
@@ -67,6 +68,10 @@ export function runNoisyBotTrial(
   const maxSurfSlope = 0.78;
 
   const ribbon = new RibbonStore();
+  const hazards = level.hazards.map((h) => ({ ...h }));
+  const shards = level.shards.map((s) => ({ ...s, collected: false }));
+  const lanterns = level.lanterns.map((l) => ({ ...l, rescued: false }));
+  const portal = { ...level.portal, entered: false, warpProgress: 0 };
   const traveler: TravelerState = {
     x: level.spawnX,
     y: level.spawnY,
@@ -96,6 +101,7 @@ export function runNoisyBotTrial(
 
   let strokesCreated = 0;
   let segmentsCreated = 0;
+  let shardsCollected = 0;
   let antiCheatOk = true;
   let airborneSteps = 0;
   let lastDrawWorldY = traveler.y + 34;
@@ -304,17 +310,19 @@ export function runNoisyBotTrial(
     const res = stepPhysics(
       traveler,
       ribbon.segments,
-      level.hazards,
-      level.shards,
-      level.portal,
+      hazards,
+      shards,
+      portal,
       TUNING.FIXED_DT,
       {
         cruiseControl: true,
         useLaunchRamp: true,
         checkBoundaries: !inOnboarding && !level.isBonusRift,
         simTimeS,
+        lanterns,
       },
     );
+    shardsCollected += res.collectedShards.length;
 
     if (debugPrint && (step % 24 === 0 || res.hitHazard || res.contact?.bounced)) {
       console.log(
@@ -336,6 +344,7 @@ export function runNoisyBotTrial(
         boundaryDeath: null,
         strokesCreated,
         segmentsCreated,
+        shardsCollected,
         antiCheatOk,
       };
     }
@@ -349,6 +358,7 @@ export function runNoisyBotTrial(
         boundaryDeath: res.boundaryDeath,
         strokesCreated,
         segmentsCreated,
+        shardsCollected,
         antiCheatOk,
       };
     }
@@ -362,18 +372,23 @@ export function runNoisyBotTrial(
     boundaryDeath: null,
     strokesCreated,
     segmentsCreated,
+    shardsCollected,
     antiCheatOk,
   };
 }
 
 /**
- * Adversarial Open-Sky Ceiling-Cheese Stress Bot:
- * Repeatedly draws high upward launch ramps at the top of the pad (y ~ 80-170u)
- * attempting to fly over all hazards inside [-220u, 80u] without dodging them.
+ * Adversarial Open-Sky Stratosphere-Cheese Stress Bot (D017):
+ * Repeatedly draws high upward whip ramps near PAD_MAP_Y_MIN (80-170u)
+ * attempting to fly over all hazards through upper sky & stratosphere without dodging.
  */
 export function runCeilingCheeseBotTrial(level: LevelDefinition, seed: number): BotTrialResult {
   const rand = mulberry32(seed);
   const ribbon = new RibbonStore();
+  const hazards = level.hazards.map((h) => ({ ...h }));
+  const shards = level.shards.map((s) => ({ ...s, collected: false }));
+  const lanterns = level.lanterns.map((l) => ({ ...l, rescued: false }));
+  const portal = { ...level.portal, entered: false, warpProgress: 0 };
   const traveler: TravelerState = {
     x: level.spawnX,
     y: level.spawnY,
@@ -393,6 +408,7 @@ export function runCeilingCheeseBotTrial(level: LevelDefinition, seed: number): 
   let simTimeS = 0;
   let strokesCreated = 0;
   let segmentsCreated = 0;
+  let shardsCollected = 0;
   let strokeActive = false;
   let cycleTimer = 0;
   const maxSteps = Math.ceil((level.lengthUnits / TUNING.MIN_VX + 8) / TUNING.FIXED_DT);
@@ -401,10 +417,10 @@ export function runCeilingCheeseBotTrial(level: LevelDefinition, seed: number): 
     simTimeS += TUNING.FIXED_DT;
     cycleTimer += TUNING.FIXED_DT;
 
-    // Aggressively attempt to ramp up to PAD_MAP_Y_MIN (80u) every ~0.35s
-    if (!strokeActive && traveler.vy > -180 && simTimeS > 0.25) {
+    // Aggressively whip-launch upward whenever descending toward PAD_MAP_Y_MIN
+    if (!strokeActive && traveler.vy > -220 && simTimeS > 0.2) {
       const startY = Math.min(TUNING.PAD_MAP_Y_MAX, Math.max(TUNING.PAD_MAP_Y_MIN + 20, traveler.y + 26));
-      const padX = BOT_LAYOUT.padActive.x + BOT_LAYOUT.padActive.w * 0.18;
+      const padX = BOT_LAYOUT.padActive.x + BOT_LAYOUT.padActive.w * 0.16;
       const padY =
         BOT_LAYOUT.padActive.y +
         ((startY - TUNING.PAD_MAP_Y_MIN) / BOT_LAYOUT.mapWorldH) * BOT_LAYOUT.padActive.h;
@@ -414,16 +430,16 @@ export function runCeilingCheeseBotTrial(level: LevelDefinition, seed: number): 
       cycleTimer = 0;
       strokesCreated++;
     } else if (strokeActive) {
-      const targetY = Math.max(TUNING.PAD_MAP_Y_MIN, TUNING.PAD_MAP_Y_MIN + rand() * 35);
+      const targetY = Math.max(TUNING.PAD_MAP_Y_MIN, TUNING.PAD_MAP_Y_MIN + rand() * 30);
       const frac = Math.min(1, cycleTimer / 0.28);
-      const padX = BOT_LAYOUT.padActive.x + BOT_LAYOUT.padActive.w * (0.18 + 0.55 * frac);
-      const curY = Math.max(targetY, traveler.y + 18 - frac * 160);
+      const padX = BOT_LAYOUT.padActive.x + BOT_LAYOUT.padActive.w * (0.16 + 0.56 * frac);
+      const curY = Math.max(targetY, traveler.y + 18 - frac * 175);
       const padY =
         BOT_LAYOUT.padActive.y +
         Math.max(0, Math.min(1, (curY - TUNING.PAD_MAP_Y_MIN) / BOT_LAYOUT.mapWorldH)) *
           BOT_LAYOUT.padActive.h;
       const m = mapPadPointerToWorld(padX, padY, traveler.x, BOT_LAYOUT);
-      const added = ribbon.addPoint({ x: m.worldX, y: m.worldY }, { x: padX, y: padY }, traveler, -320);
+      const added = ribbon.addPoint({ x: m.worldX, y: m.worldY }, { x: padX, y: padY }, traveler, -460);
       segmentsCreated += added.length;
       if (cycleTimer >= 0.30) {
         ribbon.endStroke();
@@ -435,12 +451,13 @@ export function runCeilingCheeseBotTrial(level: LevelDefinition, seed: number): 
     const res = stepPhysics(
       traveler,
       ribbon.segments,
-      level.hazards,
-      level.shards,
-      level.portal,
+      hazards,
+      shards,
+      portal,
       TUNING.FIXED_DT,
-      { cruiseControl: true, useLaunchRamp: true, checkBoundaries: true, simTimeS },
+      { cruiseControl: true, useLaunchRamp: true, checkBoundaries: true, simTimeS, lanterns },
     );
+    shardsCollected += res.collectedShards.length;
 
     if (res.enteredPortal) {
       return {
@@ -451,6 +468,7 @@ export function runCeilingCheeseBotTrial(level: LevelDefinition, seed: number): 
         boundaryDeath: null,
         strokesCreated,
         segmentsCreated,
+        shardsCollected,
         antiCheatOk: true,
       };
     }
@@ -463,6 +481,7 @@ export function runCeilingCheeseBotTrial(level: LevelDefinition, seed: number): 
         boundaryDeath: res.boundaryDeath,
         strokesCreated,
         segmentsCreated,
+        shardsCollected,
         antiCheatOk: true,
       };
     }
@@ -476,6 +495,51 @@ export function runCeilingCheeseBotTrial(level: LevelDefinition, seed: number): 
     boundaryDeath: null,
     strokesCreated,
     segmentsCreated,
+    shardsCollected,
     antiCheatOk: true,
   };
+}
+
+/**
+ * Verifies 0% portal-miss across ALL vertical altitudes [-1100u .. +960u] for the Light Curtain (D017).
+ */
+export function runPortalAltitudeSweepTest(level: LevelDefinition): { tested: number; misses: number } {
+  const altitudes = [
+    -1100, -900, -700, -500, -350, -220, -100, 0, 80, 200,
+    350, 500, 650, 750, 840, 900, 940, 960, -1180, 975,
+  ];
+  let misses = 0;
+  for (const y of altitudes) {
+    const portal = { ...level.portal, entered: false, warpProgress: 0 };
+    const traveler: TravelerState = {
+      x: portal.x - 4,
+      y,
+      vx: TUNING.BASE_VX,
+      vy: 0,
+      prevX: portal.x - 6,
+      prevY: y,
+      angle: 0,
+      prevAngle: 0,
+      omega: 10,
+      squash: 0,
+      squashNormalAngle: 0,
+      grounded: false,
+      lastContactTimeS: -10,
+    };
+    let crossed = false;
+    for (let s = 0; s < 12; s++) {
+      const res = stepPhysics(traveler, [], [], [], portal, TUNING.FIXED_DT, {
+        cruiseControl: false,
+        useLaunchRamp: false,
+        checkBoundaries: false,
+        simTimeS: s * TUNING.FIXED_DT,
+      });
+      if (res.enteredPortal) {
+        crossed = true;
+        break;
+      }
+    }
+    if (!crossed) misses++;
+  }
+  return { tested: altitudes.length, misses };
 }
