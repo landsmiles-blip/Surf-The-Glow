@@ -302,29 +302,29 @@ export class RiftlineRenderer {
     cctx.clearRect(0, 0, 640, 240);
     const botRgb = this.getRgbTuple(palette.bgBottom);
     const cloudRgb = this.getRgbTuple(palette.cloudTint);
-    for (let i = 0; i < 48; i++) {
+    for (let i = 0; i < 36; i++) {
       const cx = rnd() * 640;
       const crest =
         Math.sin((cx / 640) * Math.PI * 2) * 18 + Math.cos((cx / 640) * Math.PI * 4) * 12;
-      const cy = 92 + crest + rnd() * 100;
-      const r = 38 + rnd() * 56;
-      const alpha = 0.24 + rnd() * 0.26;
-      drawSoftGaussianPuff(cctx, cx, cy, r, cloudRgb, botRgb, alpha);
-      if (cx - r < 0) drawSoftGaussianPuff(cctx, cx + 640, cy, r, cloudRgb, botRgb, alpha);
-      if (cx + r > 640) drawSoftGaussianPuff(cctx, cx - 640, cy, r, cloudRgb, botRgb, alpha);
+      const cy = 96 + crest + rnd() * 94;
+      const r = 36 + rnd() * 54;
+      const alpha = 0.28 + rnd() * 0.24;
+      drawSoftGaussianPuff(cctx, cx, cy, r, '245, 250, 255', botRgb, alpha);
+      if (cx - r < 0) drawSoftGaussianPuff(cctx, cx + 640, cy, r, '245, 250, 255', botRgb, alpha);
+      if (cx + r > 640) drawSoftGaussianPuff(cctx, cx - 640, cy, r, '245, 250, 255', botRgb, alpha);
     }
-    for (let i = 0; i < 28; i++) {
+    for (let i = 0; i < 34; i++) {
       const cx = rnd() * 640;
-      const cy = 128 + rnd() * 78;
-      const r = 24 + rnd() * 38;
-      const alpha = 0.34 + rnd() * 0.26;
+      const cy = 122 + rnd() * 82;
+      const r = 24 + rnd() * 40;
+      const alpha = 0.48 + rnd() * 0.32;
       drawSoftGaussianPuff(cctx, cx, cy, r, '255, 255, 255', cloudRgb, alpha);
       if (cx - r < 0) drawSoftGaussianPuff(cctx, cx + 640, cy, r, '255, 255, 255', cloudRgb, alpha);
       if (cx + r > 640) drawSoftGaussianPuff(cctx, cx - 640, cy, r, '255, 255, 255', cloudRgb, alpha);
     }
     const mistFloor = cctx.createLinearGradient(0, 152, 0, 240);
-    mistFloor.addColorStop(0, `rgba(${cloudRgb}, 0)`);
-    mistFloor.addColorStop(1, `rgba(${cloudRgb}, 0.52)`);
+    mistFloor.addColorStop(0, 'rgba(255, 255, 255, 0)');
+    mistFloor.addColorStop(1, 'rgba(255, 255, 255, 0.72)');
     cctx.fillStyle = mistFloor;
     cctx.fillRect(0, 152, 640, 88);
 
@@ -697,7 +697,7 @@ export class RiftlineRenderer {
     const { playfield, worldScale } = layout;
     const stratFrac = smoothstep(-state.cameraY / 680);
 
-    // 1. D017 Seamless Mid-Tone Sky (L = 0.10-0.24) transitioning smoothly to Starry Stratosphere on high arcs
+    // 1. D018 Clean 2-Color Vertical Sky Gradient (L = 0.10-0.24) transitioning smoothly to Starry Stratosphere
     const skyGrad = ctx.createLinearGradient(
       playfield.x,
       playfield.y,
@@ -705,143 +705,46 @@ export class RiftlineRenderer {
       playfield.y + playfield.h,
     );
     skyGrad.addColorStop(0, lerpHexColor(palette.bgTop, '#040814', stratFrac * 0.94));
-    skyGrad.addColorStop(0.42, lerpHexColor(palette.bgMid1, '#070F24', stratFrac * 0.92));
-    skyGrad.addColorStop(0.76, lerpHexColor(palette.bgMid2, '#0D1934', stratFrac * 0.88));
-    skyGrad.addColorStop(1, lerpHexColor(palette.bgBottom, palette.bgTop, stratFrac * 0.82));
+    skyGrad.addColorStop(1, lerpHexColor(palette.bgBottom, '#0D1934', stratFrac * 0.88));
     ctx.fillStyle = skyGrad;
     ctx.fillRect(playfield.x, playfield.y, playfield.w, playfield.h);
 
-    // 2. Twinkling celestial starfield: subtle shimmer at low altitude, vivid starry cosmos in stratosphere
-    const starAlpha = 0.24 + 0.74 * stratFrac;
+    // 2. Crisp celestial starfield: subtle shimmer at low altitude, vivid starry cosmos in stratosphere
+    const starAlpha = 0.18 + 0.80 * stratFrac;
     this.drawStarSet(ctx, playfield, state.cameraX, state.simTimeS, starAlpha, state.cameraY);
 
-    // 3. Soft atmospheric aurora current in upper cosmos
-    ctx.save();
-    const baseAuroraY = playfield.y + playfield.h * 0.22 - state.cameraY * 0.18 * worldScale;
-    const auroraGrad = ctx.createLinearGradient(
-      playfield.x,
-      baseAuroraY - 36 * worldScale,
-      playfield.x,
-      baseAuroraY + 130 * worldScale,
-    );
-    auroraGrad.addColorStop(0, 'rgba(0, 0, 0, 0)');
-    auroraGrad.addColorStop(0.35, palette.ribbonGlow);
-    auroraGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    ctx.globalAlpha = 0.1 + 0.08 * stratFrac;
-    ctx.fillStyle = auroraGrad;
-    ctx.beginPath();
-    ctx.moveTo(playfield.x, baseAuroraY);
-    for (let i = 0; i <= 16; i++) {
-      const frac = i / 16;
-      const sx = playfield.x + frac * playfield.w;
-      const wave =
-        Math.sin(frac * 4.5 + state.simTimeS * 0.42 - state.cameraX * 0.0004) *
-        26 *
-        worldScale;
-      ctx.lineTo(sx, baseAuroraY + wave);
-    }
-    ctx.lineTo(playfield.x + playfield.w, baseAuroraY + 138 * worldScale);
-    ctx.lineTo(playfield.x, baseAuroraY + 138 * worldScale);
-    ctx.closePath();
-    ctx.fill();
-    ctx.restore();
-
-    // 3b. Dimension-distinct sky atmosphere (D5 astrolabe rings / Bonus Rift warp tunnel)
-    if (state.isBonusRift) {
-      ctx.save();
-      const cx = playfield.x + playfield.w * 0.65;
-      const cy = playfield.y + playfield.h * 0.5;
-      ctx.strokeStyle = palette.ribbonGlow;
-      ctx.lineWidth = 1.4;
-      for (let i = 0; i < 4; i++) {
-        const t = ((state.simTimeS * 0.28 + i * 0.25) % 1);
-        const rx = (36 + t * playfield.w * 0.68);
-        const ry = (60 + t * playfield.h * 0.52);
-        ctx.globalAlpha = Math.sin(t * Math.PI) * 0.16;
-        ctx.beginPath();
-        ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-      ctx.restore();
-    } else if (state.dimensionId === 5) {
-      ctx.save();
-      const cx = playfield.x + playfield.w * 0.5;
-      const cy = playfield.y + playfield.h * 0.28 - state.cameraY * 0.15 * worldScale;
-      const r = playfield.w * 0.32;
-      ctx.globalAlpha = 0.14;
-      ctx.strokeStyle = palette.ribbonGlow;
-      ctx.lineWidth = 1.25;
-      ctx.setLineDash([8, 12]);
-      ctx.lineDashOffset = state.simTimeS * 14;
-      ctx.beginPath();
-      ctx.arc(cx, cy, r, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.beginPath();
-      ctx.arc(cx, cy, r * 0.68, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    // 4. Distant landmark ridges + drifting clouds + fluffy bottom horizon cloud deck (receding below in stratosphere!)
+    // 3. Soft white horizon clouds & subtle drifting wisps (receding below in stratosphere; zero muddy peaks)
     if (this.sprites) {
       const horizonDrop = -state.cameraY * 0.42 * worldScale;
-      const peakSprite = this.sprites.peaks;
-      const peakScale = Math.max(0.55, playfield.w / 420);
-      const peakW = peakSprite.width * peakScale;
-      const peakH = peakSprite.height * peakScale;
-      const peakY = playfield.y + playfield.h - peakH * 0.88 + horizonDrop * 0.65;
-      const peakShift = ((state.cameraX * 0.065 * worldScale) % peakW + peakW) % peakW;
-
-      ctx.save();
-      ctx.globalAlpha = 0.42 * (1 - stratFrac * 0.65);
-      for (let sx = playfield.x - peakShift; sx < playfield.x + playfield.w; sx += peakW) {
-        ctx.drawImage(peakSprite, sx, peakY, peakW, peakH);
-      }
-
-      // Soft daytime/twilight cloud wisps drifting across upper & mid sky
       const wisps = this.sprites.wisps;
       const wrapSpan = playfield.w + 340 * worldScale;
+      ctx.save();
       for (const w of this.wisps) {
         const sprite = wisps[w.spriteIdx];
-        const sw = sprite.width * w.scale * worldScale * 0.88;
-        const sh = sprite.height * w.scale * worldScale * 0.88;
+        const sw = sprite.width * w.scale * worldScale * 0.82;
+        const sh = sprite.height * w.scale * worldScale * 0.82;
         const rawX =
           ((w.x * worldScale - state.cameraX * w.speed * worldScale) % wrapSpan + wrapSpan) %
           wrapSpan;
         const sx = playfield.x + rawX - 180 * worldScale;
         const sy = playfield.y + playfield.h * w.yFrac + horizonDrop * 0.55;
-        ctx.globalAlpha = Math.min(0.28, w.alpha * 1.4) * (1 - stratFrac * 0.55);
+        ctx.globalAlpha = Math.min(0.22, w.alpha * 1.1) * (1 - stratFrac * 0.55);
         ctx.drawImage(sprite, sx, sy, sw, sh);
       }
 
-      // Lush soft white/tinted cumulus cloud bank along the bottom horizon (recedes below on high climbs)
+      // Lush soft white cumulus cloud bank along the bottom horizon
       const deck = this.sprites.cloudDeck;
       const deckScale = Math.max(0.55, playfield.w / 400);
       const deckW = deck.width * deckScale;
       const deckH = deck.height * deckScale;
       const deckY = playfield.y + playfield.h - deckH * 0.82 + horizonDrop;
       const deckShift = ((state.cameraX * 0.13 * worldScale) % deckW + deckW) % deckW;
-      ctx.globalAlpha = 0.72 * (1 - stratFrac * 0.45);
+      ctx.globalAlpha = 0.84 * (1 - stratFrac * 0.45);
       for (let sx = playfield.x - deckShift; sx < playfield.x + playfield.w; sx += deckW) {
         ctx.drawImage(deck, sx, deckY, deckW, deckH);
       }
       ctx.restore();
     }
-
-    // Subtle bottom contrast vignette behind the horizon progress bar
-    const mistH = playfield.h * 0.1;
-    const mistGrad = ctx.createLinearGradient(
-      0,
-      playfield.y + playfield.h - mistH,
-      0,
-      playfield.y + playfield.h,
-    );
-    const outerRgb = this.getRgbTuple(palette.ambientOuter);
-    mistGrad.addColorStop(0, `rgba(${outerRgb}, 0)`);
-    mistGrad.addColorStop(1, `rgba(${outerRgb}, 0.28)`);
-    ctx.fillStyle = mistGrad;
-    ctx.fillRect(playfield.x, playfield.y + playfield.h - mistH, playfield.w, mistH);
   }
 
   private drawStarSet(
@@ -3359,7 +3262,7 @@ export class RiftlineRenderer {
     const rightEdgeWorld = state.cameraX + TUNING.WORLD_WIDTH;
     const leadDist = TUNING.BASE_VX * TUNING.TELEGRAPH_LEAD_S;
     const minSy = layout.playfield.y + 28;
-    const maxSy = layout.playfield.y + layout.playfield.h - 28;
+    const maxSy = layout.playfield.y + layout.playfield.h - 42;
 
     for (const h of state.hazards) {
       const distAhead = h.x - h.width * 0.5 - rightEdgeWorld;
@@ -3409,39 +3312,6 @@ export class RiftlineRenderer {
       ctx.moveTo(sz * 0.65, 0);
       ctx.lineTo(-sz * 0.65, -sz * 0.65);
       ctx.lineTo(-sz * 0.65, sz * 0.65);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    // Golden 4-point beacon star for upcoming/high Crystal Lanterns so upper sky rescues are discoverable
-    const lanterns = state.lanterns ?? [];
-    for (const l of lanterns) {
-      if (l.rescued) continue;
-      const distAhead = l.x - rightEdgeWorld;
-      if (distAhead <= -80 || distAhead > TUNING.WORLD_WIDTH * 1.25) continue;
-      const sx = layout.playfield.x + layout.playfield.w - 18;
-      const sy = Math.max(
-        minSy,
-        Math.min(maxSy, layout.playfield.y + (l.y - state.cameraY) * layout.worldScale),
-      );
-      const pulse = 0.72 + 0.28 * Math.sin(state.simTimeS * 8);
-      const sz = 7.5 * pulse;
-      ctx.save();
-      ctx.translate(sx, sy);
-      ctx.fillStyle = '#FFE885';
-      ctx.strokeStyle = 'rgba(8, 18, 32, 0.75)';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.moveTo(0, -sz);
-      ctx.lineTo(sz * 0.34, -sz * 0.34);
-      ctx.lineTo(sz, 0);
-      ctx.lineTo(sz * 0.34, sz * 0.34);
-      ctx.lineTo(0, sz);
-      ctx.lineTo(-sz * 0.34, sz * 0.34);
-      ctx.lineTo(-sz, 0);
-      ctx.lineTo(-sz * 0.34, -sz * 0.34);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
@@ -3805,15 +3675,11 @@ export class RiftlineRenderer {
     ctx.rect(padSlot.x, padSlot.y, padSlot.w, padSlot.h);
     ctx.clip();
 
-    // Translucent outer pad shelf & deck kept deep dark for crisp ink contrast under mid-tone skies
-    const outerRgb = this.getRgbTuple(palette.ambientOuter);
-    const fillRgb = this.getRgbTuple(palette.hazardFill);
-    const topRgb = this.getRgbTuple(palette.peakTop);
-    const glowRgb = this.getRgbTuple(palette.ribbonGlow);
-    ctx.fillStyle = `rgba(${outerRgb}, 0.92)`;
+    // Calm neutral translucent deck backdrop under subtle horizon bar (keeps focus 100% on snake & traveler)
+    ctx.fillStyle = 'rgba(28, 34, 42, 0.94)';
     ctx.fillRect(padSlot.x, padSlot.y, padSlot.w, padSlot.h);
 
-    // Bold dimensional horizon bar separating playfield from bottom drawing pad
+    // Crisp solid dimensional horizon divider bar separating playfield from bottom drawing pad
     const isBottomPad = padSlot.y >= layout.playfield.y + layout.playfield.h - 2;
     if (isBottomPad) {
       const gapAbovePad = Math.max(4, padActive.y - padSlot.y - 1.5);
@@ -3823,29 +3689,25 @@ export class RiftlineRenderer {
 
       ctx.fillStyle = palette.peakTop;
       ctx.fillRect(hx, padSlot.y, hw, barH);
-      ctx.fillStyle = palette.ribbonGlow;
-      ctx.fillRect(hx, padSlot.y, hw, 1.5);
-      ctx.fillStyle = palette.ambientOuter;
-      ctx.fillRect(hx, padSlot.y + barH - 1.5, hw, 1.5);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.34)';
+      ctx.fillRect(hx, padSlot.y, hw, 1.25);
     } else {
-      ctx.strokeStyle = palette.ribbonGlow;
-      ctx.lineWidth = 2;
-      ctx.globalAlpha = 0.75;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+      ctx.lineWidth = 1.5;
       ctx.strokeRect(padSlot.x + 1, padSlot.y + 1, padSlot.w - 2, padSlot.h - 2);
-      ctx.globalAlpha = 1;
     }
 
-    // Rounded translucent deep twilight glass pad frame
+    // Calm neutral translucent grey-slate glass pad frame (D018 clean contrast)
     const padFill = ctx.createLinearGradient(
       padActive.x,
       padActive.y,
       padActive.x,
       padActive.y + padActive.h,
     );
-    padFill.addColorStop(0, `rgba(${topRgb}, 0.86)`);
-    padFill.addColorStop(1, `rgba(${fillRgb}, 0.94)`);
+    padFill.addColorStop(0, 'rgba(66, 74, 84, 0.72)');
+    padFill.addColorStop(1, 'rgba(48, 54, 62, 0.84)');
     ctx.fillStyle = padFill;
-    ctx.strokeStyle = `rgba(${glowRgb}, 0.44)`;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.34)';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.roundRect(padActive.x, padActive.y, padActive.w, padActive.h, 12);
@@ -3981,17 +3843,13 @@ export class RiftlineRenderer {
       if (!s.active) continue;
       const t = s.age / s.maxAge;
       const env = t < 0.15 ? t / 0.15 : 1 - (t - 0.15) / 0.85;
-      const alpha = Math.max(0, s.alpha * env);
-      const r = s.radius * (0.75 + 0.35 * (1 - t));
+      const alpha = Math.max(0, s.alpha * 0.78 * env);
+      const r = Math.max(1.1, Math.min(2.8, s.radius * 0.22 * (1 - t * 0.45)));
       ctx.globalAlpha = alpha;
-      if (this.sprites) {
-        ctx.drawImage(this.sprites.bokehOrb, s.x - r, s.y - r, r * 2, r * 2);
-      } else {
-        ctx.fillStyle = '#FFFFFF';
-        ctx.beginPath();
-        ctx.arc(s.x, s.y, r * 0.45, 0, Math.PI * 2);
-        ctx.fill();
-      }
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, r, 0, Math.PI * 2);
+      ctx.fill();
     }
     ctx.restore();
   }

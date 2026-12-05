@@ -133,7 +133,7 @@ export class RibbonStore {
     if (dist < TUNING.MIN_SEGMENT_DIST) return [];
 
     // Cap per-segment length so Catmull-Rom, ghost clearing, and snake tail-retraction stay silky
-    const maxChunk = 22;
+    const maxChunk = 14;
     const steps = Math.max(1, Math.ceil(dist / maxChunk));
     const chunkLen = dist / steps;
     const clampedWhipVy = Math.max(-680, Math.min(0, drawVy));

@@ -32,7 +32,6 @@ export type GamePhase = 'ready' | 'playing' | 'warping' | 'dying' | 'dead' | 'co
 export interface HudElements {
   canvas: HTMLCanvasElement;
   dialogRealmBadge: HTMLElement;
-  wispHud: HTMLElement;
   shardCount: HTMLElement;
   shopBtn: HTMLButtonElement;
   muteBtn: HTMLButtonElement;
@@ -42,6 +41,7 @@ export interface HudElements {
   failTitleMain: HTMLElement;
   failNewRecord: HTMLElement;
   failPb: HTMLElement;
+  failWisps: HTMLElement;
   failJourneyFill: HTMLElement;
   failJourneyCrown: HTMLElement;
   failEmblemFrom: HTMLElement;
@@ -438,6 +438,7 @@ export class RiftlineController {
     this.audio.setStrokeVelocity(0);
 
     this.hud.failCard.hidden = true;
+    this.hud.failWisps.hidden = true;
     this.hud.completeCard.hidden = true;
     this.hud.completeWisps.hidden = true;
     this.hud.completeNextSkin.hidden = true;
@@ -1051,7 +1052,7 @@ export class RiftlineController {
     this.ribbon.update(dt, this.traveler);
 
     if (this.activePointerId !== null && this.rawPadTarget && this.smoothedPadPos) {
-      const smooth = 0.72;
+      const smooth = 0.90;
       this.smoothedPadPos.x += (this.rawPadTarget.x - this.smoothedPadPos.x) * smooth;
       this.smoothedPadPos.y += (this.rawPadTarget.y - this.smoothedPadPos.y) * smooth;
       const mapped = mapPadPointerToWorld(
@@ -1063,7 +1064,7 @@ export class RiftlineController {
       );
       if (this.prevMappedWorldY !== null) {
         const instVy = (mapped.worldY - this.prevMappedWorldY) / dt;
-        this.smoothedDrawVy = this.smoothedDrawVy * 0.45 + instVy * 0.55;
+        this.smoothedDrawVy = this.smoothedDrawVy * 0.25 + instVy * 0.75;
       }
       this.prevMappedWorldY = mapped.worldY;
 
@@ -1226,7 +1227,7 @@ export class RiftlineController {
           this.particles.spawnFloatingText(
             this.traveler.x,
             this.traveler.y - 28,
-            `CLOSE! +${bonus}`,
+            `+${bonus}`,
             '#FFE885',
           );
           this.addFlowCharge(1);
@@ -1324,12 +1325,6 @@ export class RiftlineController {
         '#FFE885',
         2.6,
         0.45,
-      );
-      this.particles.spawnFloatingText(
-        this.traveler.x,
-        this.traveler.y - 36,
-        'GLOW FLOW!',
-        '#FFE885',
       );
     }
   }
@@ -1453,6 +1448,12 @@ export class RiftlineController {
     this.hud.failNewRecord.hidden = !this.newRecordThisRun;
     const bestM = this.getCurrentLevelPbM();
     this.hud.failPb.textContent = `BEST ${Math.floor(bestM)}m`;
+    if (!this.isBonusRift && this.level.lanterns.length > 0 && this.wispsRescued > 0) {
+      this.hud.failWisps.textContent = `✦ ${this.wispsRescued}/${this.level.lanterns.length}`;
+      this.hud.failWisps.hidden = false;
+    } else {
+      this.hud.failWisps.hidden = true;
+    }
     const runPct = Math.max(0, Math.min(100, (distanceM / this.level.lengthM) * 100));
     const pbPct = Math.max(0, Math.min(100, (bestM / this.level.lengthM) * 100));
     this.hud.failJourneyFill.style.width = `${runPct.toFixed(1)}%`;
@@ -1656,11 +1657,6 @@ export class RiftlineController {
     this.hud.dialogRealmBadge.textContent = this.isBonusRift
       ? `Bonus · ${palette.name}`
       : `L${this.levelNumber} · ${palette.name}`;
-    const showWispHud = !this.isBonusRift && this.level.lanterns.length > 0;
-    this.hud.wispHud.hidden = !showWispHud;
-    if (showWispHud) {
-      this.hud.wispHud.textContent = `✦ ${this.wispsRescued}/${this.level.lanterns.length}`;
-    }
     const wallet = this.bridge.getSave().totalShards;
     const wispEarned = this.wispsRescued * TUNING.WISP_BONUS_SHARDS;
     const shownShards = this.phase === 'complete' ? wallet : wallet + this.shardsCollected + wispEarned;

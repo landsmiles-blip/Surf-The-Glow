@@ -423,10 +423,7 @@ export function runCeilingCheeseBotTrial(level: LevelDefinition, seed: number): 
         : 0;
     cameraY +=
       (targetCameraY - cameraY) * Math.min(1, TUNING.CAMERA_VERTICAL_SMOOTH_RATE * TUNING.FIXED_DT);
-    const padShiftY =
-      cameraY < 0
-        ? Math.max(-TUNING.PAD_CAMERA_SHIFT_MAX_UP_U, cameraY * TUNING.PAD_CAMERA_SHIFT_FACTOR)
-        : 0;
+    const padShiftY = cameraY;
     const minMapY = TUNING.PAD_MAP_Y_MIN + padShiftY;
     const maxMapY = TUNING.PAD_MAP_Y_MAX + padShiftY;
 

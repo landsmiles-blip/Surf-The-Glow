@@ -451,7 +451,9 @@ export function stepPhysics(
         TUNING.LAUNCH_START_VX + (TUNING.BASE_VX - TUNING.LAUNCH_START_VX) * ease;
     }
     const vxErr = targetVx - traveler.vx;
-    traveler.vx += vxErr * TUNING.VX_CRUISE_STIFFNESS * dt;
+    const vxStiff =
+      vxErr > 0 ? TUNING.VX_CRUISE_STIFFNESS : TUNING.VX_SURGE_DECAY_STIFFNESS;
+    traveler.vx += vxErr * vxStiff * dt;
     if (traveler.vx < TUNING.MIN_VX) traveler.vx = TUNING.MIN_VX;
     else if (traveler.vx > TUNING.MAX_VX) traveler.vx = TUNING.MAX_VX;
   }
@@ -606,7 +608,7 @@ export function stepPhysics(
 
       // On drivable surf slopes & quarter-pipe scoops (ny < -0.18), glide forward & up instead of bouncing backward
       if (cruiseControl && ny < -0.18 && preVx > 60) {
-        const minKeepFrac = ny < -0.55 ? 0.82 : 0.62;
+        const minKeepFrac = ny < -0.55 ? 0.88 : 0.76;
         const minVx = Math.max(95, preVx * minKeepFrac);
         if (traveler.vx < minVx) {
           traveler.vx = minVx;

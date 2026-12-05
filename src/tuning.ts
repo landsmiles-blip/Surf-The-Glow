@@ -93,10 +93,11 @@ export const TUNING = {
   RIBBON_RADIUS: 3.5,
   BASE_VX: 285,
   LAUNCH_START_VX: 215,
-  LAUNCH_RAMP_DURATION_S: 0.85, // Crisp 0.85s ramp 215 -> 285 u/s (zero slow crawl)
-  MIN_VX: 205,
-  MAX_VX: 430,
-  VX_CRUISE_STIFFNESS: 0.90, // Preserve downhill & surf momentum bursts
+  LAUNCH_RAMP_DURATION_S: 1.0, // Crisp 1.0s ramp 215 -> 285 u/s after first touch (D018)
+  MIN_VX: 235,
+  MAX_VX: 440,
+  VX_CRUISE_STIFFNESS: 2.1, // Brisk recovery back to cruise below 285 u/s (D018)
+  VX_SURGE_DECAY_STIFFNESS: 0.55, // Gentle bleed above 285 u/s so downhill rushes linger (D018)
   GRAVITY: 480, // Floaty readable air-throw parabola (D017)
   MAX_SPEED: 1400, // |v| <= 1400 u/s
   OPEN_SKY_MAX_Y: -1200, // Vertical open-sky stratosphere ceiling (D017)
@@ -105,11 +106,10 @@ export const TUNING = {
   CAMERA_VERTICAL_TRIGGER_Y: 340, // Smooth vertical camera pan when traveler climbs above y = 340u (D017.5)
   CAMERA_VERTICAL_MAX_UP_Y: -380, // Tracks upward into starry stratosphere while keeping horizon in reach (D017.5)
   CAMERA_VERTICAL_SMOOTH_RATE: 6.5, // Exponential vertical camera tracking rate (1/s)
-  PAD_CAMERA_SHIFT_FACTOR: 0.55, // Keeps touch pad synced with upward vertical camera pan (D017.5)
-  PAD_CAMERA_SHIFT_MAX_UP_U: 160, // Caps upward pad shift so anti-cheese guard stays 0.0% (D017.5)
+  // D018: 1:1 vertical pad-to-camera tracking (padShiftY = 1.0 * cameraY, no artificial -160u clamp)
   NEAR_MISS_MARGIN_U: 28, // Edge-of-your-seat skim margin around non-highAltitude hazards (D017.5)
   NEAR_MISS_BONUS_SHARDS: 2,
-  FLOW_TRIGGER_CHARGE: 5, // Chains needed (near-miss / air-catch / lantern) to trigger Glow Flow
+  FLOW_TRIGGER_CHARGE: 5, // Chains needed (near-miss / air-catch / lantern) to trigger silent Glow Flow halo
   FLOW_DURATION_S: 3.5,
   WISP_SKIN_UNLOCK_COUNT: 10, // Cumulative rescued Firefly Wisps to unlock Wisp Crown skin
   RIBBON_RESTITUTION: 0.28, // Cushioned catch (no unwanted pogo); throws come from flicks/ramps (H2′ safe)
@@ -122,8 +122,8 @@ export const TUNING = {
   RIBBON_MAX_AGE: 1.55, // s (nimble quick-fading snake while keeping Class D H2′ safe)
   RIBBON_FADE_START: 0.95, // s
   RIBBON_FLASH_BEFORE_DEATH: 0.15, // 150ms warning flash before deletion
-  RIBBON_SNAKE_MAX_ARC_U: 320, // Agile responsive Draw-The-Line snake ribbon
-  MIN_SEGMENT_DIST: 10, // u
+  RIBBON_SNAKE_MAX_ARC_U: 260, // Nimble sea-eel snake ribbon length (D018)
+  MIN_SEGMENT_DIST: 6, // Tight agile vertex spacing for instant S-curves (D018)
   SPAWN_CLEAR_MARGIN: 2,
   PLAYFIELD_CEILING_Y: 26, // Nominal corridor bound for D(L) / UI headroom (no hard collision under D017)
   PLAYFIELD_FLOOR_Y: 982,
@@ -182,8 +182,8 @@ export const TUNING = {
   PAD_ACTIVE_HEIGHT_FRACTION: 0.88,
   PAD_MAP_REL_X_MIN: -50,
   PAD_MAP_REL_X_MAX: 518,
-  PAD_MAP_Y_MIN: 80,
-  PAD_MAP_Y_MAX: 964,
+  PAD_MAP_Y_MIN: 44,
+  PAD_MAP_Y_MAX: 956,
   MAX_DPR: 2,
   ENABLE_DIRECT_MOUSE_DRAW: false,
 
