@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Surf The Glow — Dimensional Journey</title>
+    <script type="module" crossorigin src="./assets/index-DUtI0_Cd.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-Brrkrj_C.css">
+  </head>
+  <body>
+    <!-- Step 1: Immediate splash painted before Bridge initialization -->
+    <div id="splash" class="splash" aria-live="polite">
+      <div class="splash-ring" aria-hidden="true"></div>
+      <h1 class="splash-title">SURF THE GLOW</h1>
+    </div>
+
+    <main class="stage">
+      <canvas id="game-canvas" aria-label="Surf The Glow game canvas"></canvas>
+
+      <!-- Radical minimalist HUD (D016): icon-only left cluster + top-right shard pill, zero verbose text -->
+      <header class="hud-bar">
+        <div class="hud-group hud-group--left">
+          <button
+            id="btn-pause"
+            type="button"
+            class="hud-btn hud-btn--icon"
+            aria-label="Realms and Menu"
+            title="Realms & Menu"
+          >
+            ☰
+          </button>
+          <button
+            id="btn-shop"
+            type="button"
+            class="hud-btn hud-btn--icon"
+            aria-label="Skins"
+            title="Skins"
+          >
+            ✦
+          </button>
+          <button
+            id="btn-mute"
+            type="button"
+            class="hud-btn hud-btn--icon"
+            aria-label="Sound On"
+            aria-pressed="false"
+            title="Toggle Sound"
+          >
+            🔊
+          </button>
+        </div>
+        <div class="hud-group hud-group--right">
+          <span id="hud-shards" class="hud-pill hud-pill--shards">◆ 0</span>
+        </div>
+      </header>
+
+      <!-- Full-playfield atmospheric Fail overlay (bottom 28% pad stays open for TAP TO RESTART) -->
+      <section
+        id="overlay-fail"
+        class="playfield-overlay playfield-overlay--fail"
+        aria-live="assertive"
+        hidden
+      >
+        <div class="overlay-top">
+          <h2 id="fail-title" class="arcade-title">
+            <span id="fail-title-sub" class="arcade-title-sub">LEVEL 1</span>
+            <span id="fail-title-main" class="arcade-title-main">RIFT SEVERED!</span>
+          </h2>
+        </div>
+
+        <div class="overlay-body">
+          <p id="fail-new-record" class="record-badge" hidden>NEW BEST</p>
+          <p id="fail-pb" class="card-sub">BEST 0m</p>
+
+          <div class="journey-widget" aria-hidden="true">
+            <div id="fail-emblem-from" class="dim-emblem">
+              <span class="emblem-code">L1</span>
+            </div>
+
+            <div class="journey-track">
+              <div id="fail-journey-fill" class="journey-fill" style="width: 0%"></div>
+              <div id="fail-journey-crown" class="journey-crown" style="left: 0%">
+                <svg viewBox="0 0 36 28" width="32" height="24" focusable="false">
+                  <defs>
+                    <linearGradient id="crown-gold" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stop-color="#FFF299" />
+                      <stop offset="55%" stop-color="#FFC226" />
+                      <stop offset="100%" stop-color="#D9820B" />
+                    </linearGradient>
+                  </defs>
+                  <path
+                    d="M4 25 L2 8 L11 15 L18 3 L25 15 L34 8 L32 25 Z"
+                    fill="url(#crown-gold)"
+                    stroke="#723E00"
+                    stroke-width="2"
+                    stroke-linejoin="round"
+                  />
+                  <circle cx="18" cy="17" r="2.6" fill="#FF3E6C" />
+                </svg>
+              </div>
+            </div>
+
+            <div id="fail-emblem-to" class="dim-emblem">
+              <span class="emblem-code">L2</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Radical minimalist Portal Completion Overlay (D017) -->
+      <section
+        id="overlay-complete"
+        class="playfield-overlay playfield-overlay--portal"
+        aria-live="polite"
+        hidden
+      >
+        <h2 id="complete-title" class="arcade-title-portal">LEVEL 1</h2>
+        <p id="complete-stars" class="complete-stars">★★★</p>
+        <p id="complete-shards" class="complete-shards">◆ +0</p>
+        <p id="complete-wisps" class="complete-wisps" hidden></p>
+
+        <!-- Opt-in Rewarded Ad Multiplier Gauge (x2 - x5, strictly gated on REWARDED_STATE_CHANGED === 'rewarded') -->
+        <div id="rewarded-panel" class="rewarded-panel" hidden>
+          <div class="mult-bar" aria-hidden="true">
+            <span class="mult-slot" data-mult="2">×2</span>
+            <span class="mult-slot" data-mult="3">×3</span>
+            <span class="mult-slot mult-slot--peak" data-mult="5">×5</span>
+            <span class="mult-slot" data-mult="4">×4</span>
+            <span class="mult-slot" data-mult="2">×2</span>
+            <div id="mult-needle" class="mult-needle"></div>
+          </div>
+          <button id="btn-claim-mult" type="button" class="reward-btn">
+            ×5 · Ad
+          </button>
+        </div>
+
+        <div class="card-actions">
+          <button id="btn-next-dim" type="button" class="primary-btn">
+            Next Level
+          </button>
+          <button id="btn-replay-dim" type="button" class="secondary-btn">Restart</button>
+        </div>
+      </section>
+    </main>
+
+    <!-- Native modal <dialog>: clean 2-tab Skins + Realms menu (Esc closes natively) -->
+    <dialog id="pause-dialog" class="menu-dialog" aria-labelledby="pause-dialog-title">
+      <div class="dialog-header">
+        <div class="dialog-title-wrap">
+          <h1 id="pause-dialog-title" class="dialog-title">Surf The Glow</h1>
+          <span id="dialog-realm-badge" class="dialog-realm-sub">L1 · Aether Mist</span>
+          <span id="shop-wallet" class="wallet-pill">◆ 0</span>
+        </div>
+        <form method="dialog">
+          <button type="submit" value="close" class="close-btn" aria-label="Close menu">✕</button>
+        </form>
+      </div>
+
+      <div class="dialog-tabs" role="tablist">
+        <button id="tab-skins" type="button" role="tab" class="tab-btn" aria-selected="false">
+          Skins
+        </button>
+        <button id="tab-realms" type="button" role="tab" class="tab-btn" aria-selected="true">
+          Realms
+        </button>
+      </div>
+
+      <div class="dialog-body">
+        <section id="panel-skins" class="dialog-section" role="tabpanel" hidden>
+          <div id="skin-shop-list" class="skin-grid"></div>
+        </section>
+
+        <section id="panel-realms" class="dialog-section" role="tabpanel">
+          <div id="realm-list" class="realm-grid"></div>
+          <button id="btn-infinite-loop" type="button" class="secondary-btn">
+            Infinite Astral Loop (L21+)
+          </button>
+          <button id="btn-qa-unlock" type="button" class="qa-toggle-btn" aria-pressed="false">
+            QA Preview: Unlock All Realms (Off)
+          </button>
+        </section>
+
+        <div class="dialog-footer">
+          <button id="btn-resume" type="button" class="primary-btn" autofocus>Resume</button>
+          <button id="btn-hand-toggle" type="button" class="secondary-btn" hidden>
+            Pad Layout: Full-Width Bottom
+          </button>
+          <button id="btn-export-telemetry" type="button" class="secondary-btn">
+            Export Telemetry JSON
+          </button>
+        </div>
+      </div>
+    </dialog>
+
+  </body>
+</html>
