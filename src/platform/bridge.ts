@@ -17,6 +17,7 @@ export interface SaveDataV3 {
   infiniteCurrentPbM: number;
   infiniteClears: number;
   totalShards: number;
+  totalWispsRescued: number;
   unlockedSkins: SkinId[];
   equippedSkin: SkinId;
   settings: {
@@ -41,6 +42,7 @@ export function createDefaultSave(): SaveDataV3 {
     infiniteCurrentPbM: 0,
     infiniteClears: 0,
     totalShards: 0,
+    totalWispsRescued: 0,
     unlockedSkins: ['astral_ring'],
     equippedSkin: 'astral_ring',
     settings: { leftHandPad: false },
@@ -124,6 +126,7 @@ export function migrateSave(raw: unknown): SaveDataV3 {
   def.infiniteCurrentPbM = num(obj.infiniteCurrentPbM, 0, TUNING.LEVEL_LENGTH_MAX_M);
   def.infiniteClears = Math.max(0, Math.round(num(obj.infiniteClears, 0, 999999)));
   def.totalShards = Math.max(0, Math.round(num(obj.totalShards, 0, 9999999)));
+  def.totalWispsRescued = Math.max(0, Math.round(num(obj.totalWispsRescued, 0, 999999)));
 
   const skinSet = new Set<SkinId>(['astral_ring']);
   if (Array.isArray(obj.unlockedSkins)) {

@@ -144,15 +144,16 @@ export function pointInRect(x: number, y: number, r: Rect): boolean {
 }
 
 /**
- * Map CSS pointer coordinates in the indirect pad to exact world coordinates (D011).
+ * Map CSS pointer coordinates in the indirect pad to exact world coordinates (D011, D017.5).
  * Pad X strictly maps to [travelerX - 50u, travelerX + 518u] (0% dead width).
- * Pad Y strictly maps to [80u, 920u].
+ * Pad Y maps to [80u, 964u] + camera-synced upward shift (bounded to -160u) so high climbs keep feel.
  */
 export function mapPadPointerToWorld(
   clientX: number,
   clientY: number,
   travelerX: number,
   layout: LayoutMetrics,
+  cameraY = 0,
 ): MappedPointer {
   const { padActive, padSlot, playfield } = layout;
   const rawU = (clientX - padActive.x) / padActive.w;
@@ -160,8 +161,12 @@ export function mapPadPointerToWorld(
   const u = Math.max(0, Math.min(1, rawU));
   const v = Math.max(0, Math.min(1, rawV));
 
+  const padShiftY =
+    cameraY < 0
+      ? Math.max(-TUNING.PAD_CAMERA_SHIFT_MAX_UP_U, cameraY * TUNING.PAD_CAMERA_SHIFT_FACTOR)
+      : 0;
   const worldX = travelerX + TUNING.PAD_MAP_REL_X_MIN + u * layout.mapWorldW;
-  const worldY = TUNING.PAD_MAP_Y_MIN + v * layout.mapWorldH;
+  const worldY = TUNING.PAD_MAP_Y_MIN + padShiftY + v * layout.mapWorldH;
 
   return {
     worldX,

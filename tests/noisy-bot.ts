@@ -406,6 +406,7 @@ export function runCeilingCheeseBotTrial(level: LevelDefinition, seed: number): 
   };
 
   let simTimeS = 0;
+  let cameraY = 0;
   let strokesCreated = 0;
   let segmentsCreated = 0;
   let shardsCollected = 0;
@@ -416,29 +417,41 @@ export function runCeilingCheeseBotTrial(level: LevelDefinition, seed: number): 
   for (let step = 0; step < maxSteps; step++) {
     simTimeS += TUNING.FIXED_DT;
     cycleTimer += TUNING.FIXED_DT;
+    const targetCameraY =
+      traveler.y < TUNING.CAMERA_VERTICAL_TRIGGER_Y
+        ? Math.max(TUNING.CAMERA_VERTICAL_MAX_UP_Y, traveler.y - TUNING.CAMERA_VERTICAL_TRIGGER_Y)
+        : 0;
+    cameraY +=
+      (targetCameraY - cameraY) * Math.min(1, TUNING.CAMERA_VERTICAL_SMOOTH_RATE * TUNING.FIXED_DT);
+    const padShiftY =
+      cameraY < 0
+        ? Math.max(-TUNING.PAD_CAMERA_SHIFT_MAX_UP_U, cameraY * TUNING.PAD_CAMERA_SHIFT_FACTOR)
+        : 0;
+    const minMapY = TUNING.PAD_MAP_Y_MIN + padShiftY;
+    const maxMapY = TUNING.PAD_MAP_Y_MAX + padShiftY;
 
-    // Aggressively whip-launch upward whenever descending toward PAD_MAP_Y_MIN
+    // Aggressively whip-launch upward whenever descending toward minMapY
     if (!strokeActive && traveler.vy > -220 && simTimeS > 0.2) {
-      const startY = Math.min(TUNING.PAD_MAP_Y_MAX, Math.max(TUNING.PAD_MAP_Y_MIN + 20, traveler.y + 26));
+      const startY = Math.min(maxMapY, Math.max(minMapY + 20, traveler.y + 26));
       const padX = BOT_LAYOUT.padActive.x + BOT_LAYOUT.padActive.w * 0.16;
       const padY =
         BOT_LAYOUT.padActive.y +
-        ((startY - TUNING.PAD_MAP_Y_MIN) / BOT_LAYOUT.mapWorldH) * BOT_LAYOUT.padActive.h;
-      const m0 = mapPadPointerToWorld(padX, padY, traveler.x, BOT_LAYOUT);
+        ((startY - minMapY) / BOT_LAYOUT.mapWorldH) * BOT_LAYOUT.padActive.h;
+      const m0 = mapPadPointerToWorld(padX, padY, traveler.x, BOT_LAYOUT, cameraY);
       ribbon.beginStroke({ x: m0.worldX, y: m0.worldY }, { x: padX, y: padY }, simTimeS * 1000);
       strokeActive = true;
       cycleTimer = 0;
       strokesCreated++;
     } else if (strokeActive) {
-      const targetY = Math.max(TUNING.PAD_MAP_Y_MIN, TUNING.PAD_MAP_Y_MIN + rand() * 30);
+      const targetY = Math.max(minMapY, minMapY + rand() * 30);
       const frac = Math.min(1, cycleTimer / 0.28);
       const padX = BOT_LAYOUT.padActive.x + BOT_LAYOUT.padActive.w * (0.16 + 0.56 * frac);
       const curY = Math.max(targetY, traveler.y + 18 - frac * 175);
       const padY =
         BOT_LAYOUT.padActive.y +
-        Math.max(0, Math.min(1, (curY - TUNING.PAD_MAP_Y_MIN) / BOT_LAYOUT.mapWorldH)) *
+        Math.max(0, Math.min(1, (curY - minMapY) / BOT_LAYOUT.mapWorldH)) *
           BOT_LAYOUT.padActive.h;
-      const m = mapPadPointerToWorld(padX, padY, traveler.x, BOT_LAYOUT);
+      const m = mapPadPointerToWorld(padX, padY, traveler.x, BOT_LAYOUT, cameraY);
       const added = ribbon.addPoint({ x: m.worldX, y: m.worldY }, { x: padX, y: padY }, traveler, -460);
       segmentsCreated += added.length;
       if (cycleTimer >= 0.30) {

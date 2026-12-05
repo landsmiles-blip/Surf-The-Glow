@@ -12,7 +12,7 @@ import {
 } from '../physics/levels.ts';
 import { RibbonStore } from '../physics/ribbon.ts';
 import { stepPhysics } from '../physics/solver.ts';
-import type { FireflyWisp, TravelerState } from '../physics/types.ts';
+import type { FireflyWisp, FlyingShard, TravelerState } from '../physics/types.ts';
 import type { PlatformBridgeAdapter } from '../platform/bridge.ts';
 import { ParticlePool } from '../render/particles.ts';
 import { RiftlineRenderer, type PadInkSample } from '../render/renderer.ts';
@@ -32,6 +32,7 @@ export type GamePhase = 'ready' | 'playing' | 'warping' | 'dying' | 'dead' | 'co
 export interface HudElements {
   canvas: HTMLCanvasElement;
   dialogRealmBadge: HTMLElement;
+  wispHud: HTMLElement;
   shardCount: HTMLElement;
   shopBtn: HTMLButtonElement;
   muteBtn: HTMLButtonElement;
@@ -50,6 +51,9 @@ export interface HudElements {
   completeStars: HTMLElement;
   completeShards: HTMLElement;
   completeWisps: HTMLElement;
+  completeNextSkin: HTMLElement;
+  completeNextSkinFill: HTMLElement;
+  completeNextSkinLabel: HTMLElement;
   rewardedPanel: HTMLElement;
   multNeedle: HTMLElement;
   claimMultBtn: HTMLButtonElement;
@@ -137,6 +141,24 @@ function buildSkinPreviewSvg(skinId: SkinId): SVGSVGElement {
       svg.appendChild(circle(18 + Math.cos(a) * 15, 18 + Math.sin(a) * 15, 2, 'none', 0, '#FFE082'));
     }
     svg.appendChild(circle(18, 18, 2.8, 'none', 0, '#FFFFFF'));
+  } else if (skinId === 'wisp_aurora') {
+    svg.appendChild(circle(18, 18, 12.5, 'rgba(255, 232, 133, 0.35)', 5));
+    svg.appendChild(circle(18, 18, 12, '#FFFFFF', 3.6));
+    svg.appendChild(circle(18, 18, 8.2, '#FFE885', 1.6));
+    for (let i = 0; i < 3; i++) {
+      const a = (i * Math.PI * 2) / 3 - Math.PI / 2;
+      svg.appendChild(
+        circle(
+          18 + Math.cos(a) * 14.5,
+          18 + Math.sin(a) * 14.5,
+          2.1,
+          'none',
+          0,
+          i === 0 ? '#9CF8FF' : '#FFE885',
+        ),
+      );
+    }
+    svg.appendChild(circle(18, 18, 2.8, 'none', 0, '#FFFDF0'));
   } else {
     svg.appendChild(circle(18, 18, 12, '#FFFFFF', 4));
     for (let i = 0; i < 4; i++) {
@@ -188,6 +210,10 @@ export class RiftlineController {
   private shardsCollected = 0;
   private wispsRescued = 0;
   private wisps: FireflyWisp[] = [];
+  private flyingShards: FlyingShard[] = [];
+  private nextFlyingShardId = 1;
+  private flowCharge = 0;
+  private flowActiveS = 0;
   private cameraY = 0;
   private pickupHaloPulse = 0;
   private lastMilestoneTier: 0 | 1 | 2 | 3 = 0;
@@ -381,6 +407,9 @@ export class RiftlineController {
     this.shardsCollected = 0;
     this.wispsRescued = 0;
     this.wisps = [];
+    this.flyingShards = [];
+    this.flowCharge = 0;
+    this.flowActiveS = 0;
     this.cameraY = 0;
     this.pickupHaloPulse = 0;
     this.lastMilestoneTier = 0;
@@ -411,6 +440,7 @@ export class RiftlineController {
     this.hud.failCard.hidden = true;
     this.hud.completeCard.hidden = true;
     this.hud.completeWisps.hidden = true;
+    this.hud.completeNextSkin.hidden = true;
     this.syncHudLabels();
     this.syncHudButtons();
     this.renderShopAndRealms();
@@ -668,10 +698,12 @@ export class RiftlineController {
     this.hud.shopWallet.textContent = `◆ ${save.totalShards}`;
 
     this.hud.skinShopList.innerHTML = '';
+    const wispCount = save.totalWispsRescued ?? 0;
     for (const skin of SKINS) {
       const unlocked = save.unlockedSkins.includes(skin.id);
       const equipped = save.equippedSkin === skin.id;
-      const canBuy = !unlocked && save.totalShards >= skin.cost;
+      const isWispUnlock = skin.id === 'wisp_aurora';
+      const canBuy = !unlocked && !isWispUnlock && save.totalShards >= skin.cost;
 
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -699,7 +731,9 @@ export class RiftlineController {
         ? 'EQUIPPED'
         : unlocked
           ? 'EQUIP'
-          : `◆ ${skin.cost}`;
+          : isWispUnlock
+            ? `✦ ${Math.min(wispCount, TUNING.WISP_SKIN_UNLOCK_COUNT)}/${TUNING.WISP_SKIN_UNLOCK_COUNT}`
+            : `◆ ${skin.cost}`;
 
       btn.append(preview, info, right);
       btn.addEventListener('click', () => {
@@ -766,7 +800,7 @@ export class RiftlineController {
       this.bridge.updateSave((d) => {
         d.equippedSkin = skinId;
       }, true);
-    } else if (save.totalShards >= spec.cost) {
+    } else if (skinId !== 'wisp_aurora' && save.totalShards >= spec.cost) {
       this.bridge.updateSave((d) => {
         d.totalShards -= spec.cost;
         if (!d.unlockedSkins.includes(skinId)) d.unlockedSkins.push(skinId);
@@ -812,7 +846,7 @@ export class RiftlineController {
 
     if (this.phase !== 'ready' && this.phase !== 'playing') return;
 
-    const mapped = mapPadPointerToWorld(x, y, this.traveler.x, this.layout);
+    const mapped = mapPadPointerToWorld(x, y, this.traveler.x, this.layout, this.cameraY);
     const allowDraw =
       mapped.inPadSlot ||
       (TUNING.ENABLE_DIRECT_MOUSE_DRAW && e.pointerType === 'mouse' && mapped.inPlayfield);
@@ -864,7 +898,7 @@ export class RiftlineController {
       }
       this.lastPadClientPos = { x, y, tMs: nowMs };
     } else if (this.phase === 'ready' || this.phase === 'playing') {
-      const mapped = mapPadPointerToWorld(x, y, this.traveler.x, this.layout);
+      const mapped = mapPadPointerToWorld(x, y, this.traveler.x, this.layout, this.cameraY);
       if (mapped.inPadSlot) {
         this.cursorEcho = {
           worldX: mapped.worldX,
@@ -951,6 +985,18 @@ export class RiftlineController {
       this.particles.update(frameDt);
     } else if (this.phase === 'warping') {
       this.simTimeS += frameDt;
+      this.traveler.prevX = this.traveler.x;
+      this.traveler.prevY = this.traveler.y;
+      this.traveler.x += TUNING.BASE_VX * 1.18 * frameDt;
+      this.traveler.vy *= Math.exp(-5 * frameDt);
+      this.traveler.y += this.traveler.vy * frameDt;
+      this.cameraY *= Math.exp(-6 * frameDt);
+      this.trailTick++;
+      if (this.trailTick % 2 === 0) {
+        this.particles.pushTrail(this.traveler.x, this.traveler.y);
+      }
+      this.stepWispsFollow(frameDt);
+      this.stepFlyingShards(frameDt);
       this.particles.update(frameDt);
       this.level.portal.warpProgress = Math.min(
         1,
@@ -1013,6 +1059,7 @@ export class RiftlineController {
         this.smoothedPadPos.y,
         this.traveler.x,
         this.layout,
+        this.cameraY,
       );
       if (this.prevMappedWorldY !== null) {
         const instVy = (mapped.worldY - this.prevMappedWorldY) / dt;
@@ -1093,6 +1140,10 @@ export class RiftlineController {
     if (this.pickupHaloPulse > 0) {
       this.pickupHaloPulse = Math.max(0, this.pickupHaloPulse - dt * 3.6);
     }
+    if (this.flowActiveS > 0) {
+      this.flowActiveS = Math.max(0, this.flowActiveS - dt);
+    }
+    this.stepFlyingShards(dt);
 
     if (this.traveler.vx > TUNING.BASE_VX + 28 || this.traveler.vy < -280) {
       this.particles.triggerBoost(0.28);
@@ -1135,6 +1186,7 @@ export class RiftlineController {
             '#FFFFFF',
             1.8,
           );
+          this.addFlowCharge(1);
         }
       }
     } else {
@@ -1161,35 +1213,45 @@ export class RiftlineController {
         if (this.nearMissAwarded.has(h.id)) continue;
         const bodyR =
           h.kind === 'stalactite' ? Math.max(h.width, h.height * 0.6) * 0.5 : Math.max(h.width, h.height) * 0.5;
-        const nearR = bodyR + TUNING.TRAVELER_RADIUS + 26;
+        const nearR = bodyR + TUNING.TRAVELER_RADIUS + TUNING.NEAR_MISS_MARGIN_U;
         const dx = this.traveler.x - hx;
         const dy = this.traveler.y - hy;
         if (dx * dx + dy * dy <= nearR * nearR) {
           this.nearMissAwarded.add(h.id);
-          this.particles.spawnShockRing(this.traveler.x, this.traveler.y, 8, 34, palette.travelerRing, 1.5);
+          const bonus = TUNING.NEAR_MISS_BONUS_SHARDS;
+          this.shardsCollected += bonus;
+          this.traveler.vx = Math.min(TUNING.MAX_VX, this.traveler.vx + 22);
+          this.audio.triggerMilestone(1);
+          this.particles.spawnShockRing(this.traveler.x, this.traveler.y, 10, 42, '#FFE885', 2.0);
+          this.particles.spawnFloatingText(
+            this.traveler.x,
+            this.traveler.y - 28,
+            `CLOSE! +${bonus}`,
+            '#FFE885',
+          );
+          this.addFlowCharge(1);
+          this.syncHudLabels();
         }
       }
     }
 
     if (result.collectedShards.length > 0) {
-      this.shardsCollected += result.collectedShards.length;
-      this.pickupHaloPulse = 1.0;
-      this.audio.triggerShard();
-      this.particles.triggerBoost(1.0);
-      this.particles.spawnShockRing(
-        this.traveler.x,
-        this.traveler.y,
-        TUNING.TRAVELER_RADIUS,
-        TUNING.SHARD_MAGNET_RADIUS_U,
-        palette.shardRim,
-        1.8,
-        0.28,
-      );
+      const shardValue = this.flowActiveS > 0 ? 2 : 1;
       for (const s of result.collectedShards) {
-        this.particles.spawnShardBurst(s.x, s.y, palette.shardFill, palette.shardRim);
-        this.particles.spawnFloatingText(s.x, s.y - 18, '+1', palette.shardFill);
+        this.flyingShards.push({
+          id: String(this.nextFlyingShardId++),
+          startX: s.x,
+          startY: s.y,
+          x: s.x,
+          y: s.y,
+          t: 0,
+          duration: 0.14,
+          color: palette.shardFill,
+          rim: palette.shardRim,
+          value: shardValue,
+        });
+        this.particles.spawnShockRing(s.x, s.y, 6, 22, palette.shardRim, 1.3, 0.22);
       }
-      this.syncHudLabels();
     }
 
     if (result.rescuedLanterns.length > 0) {
@@ -1214,25 +1276,12 @@ export class RiftlineController {
           `✦ +${TUNING.WISP_BONUS_SHARDS}`,
           '#FFE885',
         );
+        this.addFlowCharge(2);
       }
       this.syncHudLabels();
     }
 
-    // Companion Firefly Wisp spring-follow alongside traveler
-    for (let i = 0; i < this.wisps.length; i++) {
-      const w = this.wisps[i];
-      const tx = this.traveler.x - 36 - w.slotIndex * 24 + Math.cos(this.simTimeS * 3.1 + w.orbitPhase) * 8;
-      const ty = this.traveler.y - 24 + Math.sin(this.simTimeS * 4.8 + w.orbitPhase) * 14;
-      w.vx += (tx - w.x) * 34 * dt;
-      w.vy += (ty - w.y) * 34 * dt;
-      w.vx *= Math.exp(-7.5 * dt);
-      w.vy *= Math.exp(-7.5 * dt);
-      w.x += w.vx * dt;
-      w.y += w.vy * dt;
-      if (this.trailTick % 6 === 0 && typeof this.particles.spawnRibbonStardust === 'function') {
-        this.particles.spawnRibbonStardust(w.x, w.y, w.color);
-      }
-    }
+    this.stepWispsFollow(dt);
 
     if (result.enteredPortal) {
       this.phase = 'warping';
@@ -1253,6 +1302,93 @@ export class RiftlineController {
 
     if (result.hitHazard || result.boundaryDeath) {
       this.triggerDeath(result.hitHazard, result.boundaryDeath, nowMs);
+    }
+  }
+
+  private addFlowCharge(amount: number): void {
+    if (this.flowActiveS > 0) {
+      this.flowActiveS = Math.min(TUNING.FLOW_DURATION_S, this.flowActiveS + amount * 0.45);
+      return;
+    }
+    this.flowCharge += amount;
+    if (this.flowCharge >= TUNING.FLOW_TRIGGER_CHARGE) {
+      this.flowCharge = 0;
+      this.flowActiveS = TUNING.FLOW_DURATION_S;
+      this.audio.triggerMilestone(3);
+      this.particles.triggerBoost(0.95);
+      this.particles.spawnShockRing(
+        this.traveler.x,
+        this.traveler.y,
+        TUNING.TRAVELER_RADIUS,
+        74,
+        '#FFE885',
+        2.6,
+        0.45,
+      );
+      this.particles.spawnFloatingText(
+        this.traveler.x,
+        this.traveler.y - 36,
+        'GLOW FLOW!',
+        '#FFE885',
+      );
+    }
+  }
+
+  private stepFlyingShards(dt: number): void {
+    let anyCollected = false;
+    for (let i = this.flyingShards.length - 1; i >= 0; i--) {
+      const fs = this.flyingShards[i];
+      fs.t += dt / fs.duration;
+      if (fs.t >= 1) {
+        this.shardsCollected += fs.value;
+        this.pickupHaloPulse = 1.0;
+        this.audio.triggerShard();
+        this.particles.triggerBoost(1.0);
+        this.particles.spawnShardBurst(this.traveler.x, this.traveler.y, fs.color, fs.rim);
+        this.particles.spawnShockRing(
+          this.traveler.x,
+          this.traveler.y,
+          TUNING.TRAVELER_RADIUS,
+          TUNING.SHARD_MAGNET_RADIUS_U,
+          fs.rim,
+          1.6,
+          0.24,
+        );
+        this.particles.spawnFloatingText(
+          this.traveler.x,
+          this.traveler.y - 22,
+          `+${fs.value}`,
+          fs.value > 1 ? '#FFE885' : fs.color,
+        );
+        this.flyingShards.splice(i, 1);
+        anyCollected = true;
+      } else {
+        const u = Math.max(0, Math.min(1, fs.t));
+        const ease = u * u * (3 - 2 * u);
+        fs.x = fs.startX + (this.traveler.x - fs.startX) * ease;
+        fs.y = fs.startY + (this.traveler.y - fs.startY) * ease - Math.sin(u * Math.PI) * 18;
+      }
+    }
+    if (anyCollected) {
+      this.syncHudLabels();
+    }
+  }
+
+  private stepWispsFollow(dt: number): void {
+    for (let i = 0; i < this.wisps.length; i++) {
+      const w = this.wisps[i];
+      const tx =
+        this.traveler.x - 36 - w.slotIndex * 24 + Math.cos(this.simTimeS * 3.1 + w.orbitPhase) * 8;
+      const ty = this.traveler.y - 24 + Math.sin(this.simTimeS * 4.8 + w.orbitPhase) * 14;
+      w.vx += (tx - w.x) * 34 * dt;
+      w.vy += (ty - w.y) * 34 * dt;
+      w.vx *= Math.exp(-7.5 * dt);
+      w.vy *= Math.exp(-7.5 * dt);
+      w.x += w.vx * dt;
+      w.y += w.vy * dt;
+      if (this.trailTick % 6 === 0 && typeof this.particles.spawnRibbonStardust === 'function') {
+        this.particles.spawnRibbonStardust(w.x, w.y, w.color);
+      }
     }
   }
 
@@ -1334,6 +1470,10 @@ export class RiftlineController {
 
   private finishLevelComplete(nowMs: number): void {
     this.phase = 'complete';
+    for (const fs of this.flyingShards) {
+      this.shardsCollected += fs.value;
+    }
+    this.flyingShards = [];
     const total = Math.max(1, this.level.shards.length);
     const ratio = this.shardsCollected / total;
     const stars = ratio >= 0.7 ? 3 : ratio >= 0.35 ? 2 : 1;
@@ -1342,8 +1482,17 @@ export class RiftlineController {
     const baseAward = Math.max(2, this.shardsCollected) + wispBonus;
     this.runBaseShardsForReward = baseAward;
 
+    let wispJustUnlocked = false;
     this.bridge.updateSave((d) => {
       d.totalShards += baseAward;
+      d.totalWispsRescued = (d.totalWispsRescued ?? 0) + this.wispsRescued;
+      if (
+        d.totalWispsRescued >= TUNING.WISP_SKIN_UNLOCK_COUNT &&
+        !d.unlockedSkins.includes('wisp_aurora')
+      ) {
+        d.unlockedSkins.push('wisp_aurora');
+        wispJustUnlocked = true;
+      }
       if (!this.isBonusRift) {
         if (this.levelNumber <= TUNING.HANDCRAFTED_LEVEL_COUNT) {
           const idx = this.levelNumber - 1;
@@ -1387,6 +1536,7 @@ export class RiftlineController {
     } else {
       this.hud.completeWisps.hidden = true;
     }
+    this.updateCompleteNextSkinBar(wispJustUnlocked);
     this.hud.completeNextBtn.textContent = triggerBonusNext ? 'Bonus' : 'Next Level';
     this.hud.completeReplayBtn.textContent = 'Restart';
 
@@ -1445,9 +1595,12 @@ export class RiftlineController {
       segments: this.ribbon.segments,
       hazards: this.level.hazards,
       shards: this.level.shards,
+      flyingShards: this.flyingShards,
       lanterns: this.level.lanterns,
       wisps: this.wisps,
       pickupHaloPulse: this.pickupHaloPulse,
+      flowActiveS: this.flowActiveS,
+      flowCharge: this.flowCharge,
       portal: this.level.portal,
       particles: this.particles,
       padInk: this.padInk,
@@ -1466,11 +1619,48 @@ export class RiftlineController {
     });
   }
 
+  private updateCompleteNextSkinBar(wispJustUnlocked: boolean): void {
+    if (wispJustUnlocked) {
+      this.hud.completeNextSkinFill.style.width = '100%';
+      this.hud.completeNextSkinLabel.textContent = '✦ Wisp Crown Unlocked!';
+      this.hud.completeNextSkin.hidden = false;
+      return;
+    }
+    const save = this.bridge.getSave();
+    const nextShardSkin = SKINS.find(
+      (s) => s.cost > 0 && !save.unlockedSkins.includes(s.id),
+    );
+    if (nextShardSkin) {
+      const pct = Math.max(0, Math.min(100, (save.totalShards / nextShardSkin.cost) * 100));
+      this.hud.completeNextSkinFill.style.width = `${pct.toFixed(1)}%`;
+      this.hud.completeNextSkinLabel.textContent =
+        save.totalShards >= nextShardSkin.cost
+          ? `${nextShardSkin.name} Ready!`
+          : `Next: ${nextShardSkin.name} ◆ ${save.totalShards}/${nextShardSkin.cost}`;
+      this.hud.completeNextSkin.hidden = false;
+      return;
+    }
+    if (!save.unlockedSkins.includes('wisp_aurora')) {
+      const count = Math.min(TUNING.WISP_SKIN_UNLOCK_COUNT, save.totalWispsRescued ?? 0);
+      const pct = (count / TUNING.WISP_SKIN_UNLOCK_COUNT) * 100;
+      this.hud.completeNextSkinFill.style.width = `${pct.toFixed(1)}%`;
+      this.hud.completeNextSkinLabel.textContent = `Wisp Crown ✦ ${count}/${TUNING.WISP_SKIN_UNLOCK_COUNT}`;
+      this.hud.completeNextSkin.hidden = false;
+      return;
+    }
+    this.hud.completeNextSkin.hidden = true;
+  }
+
   private syncHudLabels(): void {
     const palette = getDimensionPalette(this.levelNumber, this.isBonusRift);
     this.hud.dialogRealmBadge.textContent = this.isBonusRift
       ? `Bonus · ${palette.name}`
       : `L${this.levelNumber} · ${palette.name}`;
+    const showWispHud = !this.isBonusRift && this.level.lanterns.length > 0;
+    this.hud.wispHud.hidden = !showWispHud;
+    if (showWispHud) {
+      this.hud.wispHud.textContent = `✦ ${this.wispsRescued}/${this.level.lanterns.length}`;
+    }
     const wallet = this.bridge.getSave().totalShards;
     const wispEarned = this.wispsRescued * TUNING.WISP_BONUS_SHARDS;
     const shownShards = this.phase === 'complete' ? wallet : wallet + this.shardsCollected + wispEarned;

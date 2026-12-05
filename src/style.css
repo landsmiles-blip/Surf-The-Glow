@@ -117,6 +117,7 @@ body {
 }
 
 .hud-pill,
+.hud-wisp-badge,
 .hud-btn {
   padding: 5px 9px;
   border-radius: 999px;
@@ -140,6 +141,17 @@ body {
 .hud-pill--shards {
   flex: 0 0 auto;
   border-color: rgba(127, 255, 255, 0.42);
+}
+
+.hud-wisp-badge {
+  flex: 0 0 auto;
+  border-color: rgba(255, 228, 130, 0.62);
+  background: rgba(34, 24, 6, 0.68);
+  color: #fff3b8;
+}
+
+.hud-wisp-badge[hidden] {
+  display: none;
 }
 
 .hud-btn {
@@ -416,6 +428,43 @@ body {
   display: none;
 }
 
+.next-skin-bar {
+  position: relative;
+  width: min(86%, 248px);
+  height: 20px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(159, 254, 255, 0.56);
+  background: rgba(6, 16, 30, 0.88);
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+}
+
+.next-skin-bar[hidden] {
+  display: none;
+}
+
+.next-skin-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 0%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #1b7e96 0%, #43ffd4 100%);
+  transition: width 280ms ease-out;
+}
+
+.next-skin-label {
+  position: relative;
+  z-index: 1;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  color: #ffffff;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+  padding-inline: 8px;
+  white-space: nowrap;
+}
+
 .card-actions {
   margin-top: 6px;
   width: min(88%, 272px);
@@ -446,7 +495,8 @@ body {
     align-items: center;
     gap: 4px;
   }
-  .hud-pill {
+  .hud-pill,
+  .hud-wisp-badge {
     padding: 4px 8px;
     font-size: 11px;
   }
@@ -474,6 +524,9 @@ body {
   .complete-wisps {
     font-size: 11px;
     padding: 1px 8px;
+  }
+  .next-skin-bar {
+    display: none;
   }
   .rewarded-panel {
     gap: 4px;

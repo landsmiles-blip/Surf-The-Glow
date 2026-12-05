@@ -10,6 +10,7 @@ import { worldToScreen } from '../layout/viewport.ts';
 import type {
   CrystalLantern,
   FireflyWisp,
+  FlyingShard,
   Hazard,
   PortalState,
   ResonanceShard,
@@ -42,9 +43,12 @@ export interface RenderState {
   segments: readonly RibbonSegment[];
   hazards: readonly Hazard[];
   shards: readonly ResonanceShard[];
+  flyingShards?: readonly FlyingShard[];
   lanterns?: readonly CrystalLantern[];
   wisps?: readonly FireflyWisp[];
   pickupHaloPulse?: number;
+  flowActiveS?: number;
+  flowCharge?: number;
   portal: PortalState;
   particles: ParticlePool;
   padInk: readonly PadInkSample[];
@@ -542,6 +546,7 @@ export class RiftlineRenderer {
     this.drawPlayfieldBounds(ctx, layout, state.cameraY, palette.ribbonGlow);
     this.drawPortal(ctx, layout, state, palette);
     this.drawShards(ctx, layout, state, palette);
+    this.drawFlyingShards(ctx, layout, state);
     this.drawLanterns(ctx, layout, state, palette);
 
     // Calligraphic Tapered Light Ribbon (raw physics segments rendered via Chaikin + Catmull-Rom + crisp dark drop-shadow)
@@ -571,6 +576,9 @@ export class RiftlineRenderer {
     // Right-edge dynamic scaling warning chevrons + top-edge off-screen sky altitude chevron
     this.drawTelegraphs(ctx, layout, state, palette);
     this.drawOffscreenSkyChevron(ctx, layout, state, palette);
+    if ((state.flowActiveS ?? 0) > 0 && state.phase === 'playing') {
+      this.drawFlowSpeedlines(ctx, layout, state);
+    }
 
     // Ready state atmospheric Dimension Title floating cleanly in upper open sky
     if (state.phase === 'ready') {
@@ -878,27 +886,10 @@ export class RiftlineRenderer {
     layout: LayoutMetrics,
     state: RenderState,
   ): void {
-    const startM = Math.max(
-      100,
-      Math.floor(state.cameraX / TUNING.UNITS_PER_METER / 100) * 100,
-    );
-    const endM = Math.min(
-      state.levelLengthM - 100,
-      Math.ceil((state.cameraX + TUNING.WORLD_WIDTH) / TUNING.UNITS_PER_METER / 100) * 100,
-    );
-    ctx.save();
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
-    ctx.lineWidth = 1;
-    ctx.setLineDash([6, 10]);
-    for (let m = startM; m <= endM; m += 100) {
-      const sx =
-        layout.playfield.x + (m * TUNING.UNITS_PER_METER - state.cameraX) * layout.worldScale;
-      ctx.beginPath();
-      ctx.moveTo(sx, layout.playfield.y + 30);
-      ctx.lineTo(sx, layout.playfield.y + layout.playfield.h - 34);
-      ctx.stroke();
-    }
-    ctx.restore();
+    // D017.5: Vertical 100m dashed bars removed for uncluttered sky flow (horizon bar shows distance cleanly)
+    void ctx;
+    void layout;
+    void state;
   }
 
   private drawPlayfieldBounds(
@@ -2907,6 +2898,19 @@ export class RiftlineRenderer {
       ctx.rotate(-tr.squashNormalAngle);
     }
 
+    const flowS = state.flowActiveS ?? 0;
+    if (flowS > 0 && state.phase === 'playing') {
+      const flowPulse = 0.5 + 0.5 * Math.sin(state.simTimeS * 12);
+      ctx.save();
+      ctx.strokeStyle = '#FFE885';
+      ctx.globalAlpha = Math.min(0.85, flowS) * (0.45 + 0.25 * flowPulse);
+      ctx.lineWidth = Math.max(2, r * 0.2);
+      ctx.beginPath();
+      ctx.arc(0, 0, r * (1.42 + flowPulse * 0.14), 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     // Crisp dark drop-shadow ring (D017: rgba(8,18,32,0.45)) behind Astral Ring / skins on mid-tone skies
     ctx.save();
     ctx.strokeStyle = TUNING.RIBBON_DROP_SHADOW_COLOR;
@@ -3034,6 +3038,41 @@ export class RiftlineRenderer {
           ctx.fill();
         }
         ctx.fillStyle = '#FFFFFF';
+        ctx.beginPath();
+        ctx.arc(0, 0, Math.max(2.2, r * 0.22), 0, Math.PI * 2);
+        ctx.fill();
+        break;
+      }
+
+      case 'wisp_aurora': {
+        ctx.strokeStyle = 'rgba(255, 232, 133, 0.42)';
+        ctx.lineWidth = Math.max(3.6, r * 0.46);
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.9, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = Math.max(2.5, r * 0.34);
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.8, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.shadowBlur = 0;
+        ctx.rotate(iAngle * 1.15);
+        for (let i = 0; i < 3; i++) {
+          const a = (i * Math.PI * 2) / 3;
+          ctx.fillStyle = i === 0 ? '#9CF8FF' : '#FFE885';
+          ctx.beginPath();
+          ctx.arc(
+            Math.cos(a) * r * 1.14,
+            Math.sin(a) * r * 1.14,
+            Math.max(2, r * 0.17),
+            0,
+            Math.PI * 2,
+          );
+          ctx.fill();
+        }
+        ctx.fillStyle = '#FFFDF0';
         ctx.beginPath();
         ctx.arc(0, 0, Math.max(2.2, r * 0.22), 0, Math.PI * 2);
         ctx.fill();
@@ -3375,6 +3414,110 @@ export class RiftlineRenderer {
       ctx.stroke();
       ctx.restore();
     }
+
+    // Golden 4-point beacon star for upcoming/high Crystal Lanterns so upper sky rescues are discoverable
+    const lanterns = state.lanterns ?? [];
+    for (const l of lanterns) {
+      if (l.rescued) continue;
+      const distAhead = l.x - rightEdgeWorld;
+      if (distAhead <= -80 || distAhead > TUNING.WORLD_WIDTH * 1.25) continue;
+      const sx = layout.playfield.x + layout.playfield.w - 18;
+      const sy = Math.max(
+        minSy,
+        Math.min(maxSy, layout.playfield.y + (l.y - state.cameraY) * layout.worldScale),
+      );
+      const pulse = 0.72 + 0.28 * Math.sin(state.simTimeS * 8);
+      const sz = 7.5 * pulse;
+      ctx.save();
+      ctx.translate(sx, sy);
+      ctx.fillStyle = '#FFE885';
+      ctx.strokeStyle = 'rgba(8, 18, 32, 0.75)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(0, -sz);
+      ctx.lineTo(sz * 0.34, -sz * 0.34);
+      ctx.lineTo(sz, 0);
+      ctx.lineTo(sz * 0.34, sz * 0.34);
+      ctx.lineTo(0, sz);
+      ctx.lineTo(-sz * 0.34, sz * 0.34);
+      ctx.lineTo(-sz, 0);
+      ctx.lineTo(-sz * 0.34, -sz * 0.34);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  private drawFlyingShards(
+    ctx: CanvasRenderingContext2D,
+    layout: LayoutMetrics,
+    state: RenderState,
+  ): void {
+    const items = state.flyingShards;
+    if (!items || items.length === 0) return;
+    const tPos = worldToScreen(state.traveler.x, state.traveler.y, state.cameraX, layout, state.cameraY);
+    for (let i = 0; i < items.length; i++) {
+      const fs = items[i];
+      const pos = worldToScreen(fs.x, fs.y, state.cameraX, layout, state.cameraY);
+      const sPos = worldToScreen(fs.startX, fs.startY, state.cameraX, layout, state.cameraY);
+      const r = Math.max(4.5, 9 * (1 - fs.t * 0.35) * layout.worldScale);
+      ctx.save();
+      ctx.strokeStyle = fs.rim;
+      ctx.globalAlpha = 0.45;
+      ctx.lineWidth = Math.max(1.8, 3 * layout.worldScale);
+      ctx.beginPath();
+      ctx.moveTo(sPos.x + (pos.x - sPos.x) * 0.45, sPos.y + (pos.y - sPos.y) * 0.45);
+      ctx.lineTo(pos.x, pos.y);
+      ctx.stroke();
+
+      ctx.globalAlpha = 0.24;
+      ctx.lineWidth = Math.max(1, 1.5 * layout.worldScale);
+      ctx.beginPath();
+      ctx.moveTo(pos.x, pos.y);
+      ctx.lineTo(tPos.x, tPos.y);
+      ctx.stroke();
+
+      ctx.globalAlpha = 1;
+      ctx.translate(pos.x, pos.y);
+      ctx.fillStyle = fs.value > 1 ? '#FFE885' : fs.color;
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(0, -r);
+      ctx.lineTo(r * 0.72, 0);
+      ctx.lineTo(0, r);
+      ctx.lineTo(-r * 0.72, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  private drawFlowSpeedlines(
+    ctx: CanvasRenderingContext2D,
+    layout: LayoutMetrics,
+    state: RenderState,
+  ): void {
+    const pf = layout.playfield;
+    const strength = Math.min(1, state.flowActiveS ?? 0);
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255, 232, 133, 0.32)';
+    ctx.lineWidth = Math.max(1.2, 2 * layout.worldScale);
+    ctx.globalAlpha = strength * 0.65;
+    for (let i = 0; i < 6; i++) {
+      const yFrac = i < 3 ? 0.1 + i * 0.055 : 0.72 + (i - 3) * 0.055;
+      const y = pf.y + pf.h * yFrac;
+      const phase = ((state.simTimeS * (2.6 + (i % 3) * 0.7) + i * 0.31) % 1);
+      const len = pf.w * (0.12 + (i % 2) * 0.07);
+      const xStart = pf.x + pf.w * (1.05 - phase * 1.2);
+      ctx.beginPath();
+      ctx.moveTo(xStart, y);
+      ctx.lineTo(xStart + len, y);
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   /**
@@ -3491,15 +3634,22 @@ export class RiftlineRenderer {
     ctx.strokeStyle = 'rgba(4, 10, 22, 0.86)';
 
     const labelY = barY + barH * 0.5;
+    const pillH = labelPx + 6;
+    ctx.fillStyle = 'rgba(4, 10, 22, 0.76)';
+    const endLabel = `${totalM}m`;
+    const startW = Math.ceil(ctx.measureText('0m').width) + 10;
+    const endW = Math.ceil(ctx.measureText(endLabel).width) + 10;
+    ctx.beginPath();
+    ctx.roundRect(barX - 5 - startW, labelY - pillH * 0.5, startW, pillH, 999);
+    ctx.roundRect(barX + barW + 5, labelY - pillH * 0.5, endW, pillH, 999);
+    ctx.fill();
+
     ctx.textAlign = 'right';
-    ctx.strokeText('0m', barX - 7, labelY);
     ctx.fillStyle = '#FFFFFF';
-    ctx.fillText('0m', barX - 7, labelY);
+    ctx.fillText('0m', barX - 10, labelY);
 
     ctx.textAlign = 'left';
-    const endLabel = `${totalM}m`;
-    ctx.strokeText(endLabel, barX + barW + 7, labelY);
-    ctx.fillText(endLabel, barX + barW + 7, labelY);
+    ctx.fillText(endLabel, barX + barW + 10, labelY);
 
     // Track capsule (crisp dark cosmic track for clean contrast over velvety midnight sky)
     ctx.fillStyle = 'rgba(4, 10, 22, 0.76)';

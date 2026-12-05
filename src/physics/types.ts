@@ -143,6 +143,19 @@ export interface FireflyWisp {
   color: string;
 }
 
+export interface FlyingShard {
+  id: string;
+  startX: number;
+  startY: number;
+  x: number;
+  y: number;
+  t: number;
+  duration: number;
+  color: string;
+  rim: string;
+  value: number;
+}
+
 export interface PortalState {
   x: number;
   y: number;

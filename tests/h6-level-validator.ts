@@ -354,14 +354,14 @@ const antiCheesePassed = meanCheesePassPct === 0.0;
 const portalSweep = runPortalAltitudeSweepTest(createLevel(1));
 const portalZeroMissPassed = portalSweep.misses === 0;
 
-// 7. 450m 3-Row Bonus Rift Check (60 shards, 0 hazards, 100% pass, effortless magnetic pickup >= 30)
+// 7. 450m Dense 3-Row Bonus Rift River Check (114 shards, 0 hazards, 100% pass, effortless magnetic pickup >= 55)
 const bonusLvl = createBonusRift(3);
 const bonusRes = runNoisyBotTrial(createBonusRift(3), 99991);
 const bonusRiftPassed =
   bonusLvl.hazards.length === 0 &&
-  bonusLvl.shards.length === 60 &&
+  bonusLvl.shards.length >= 100 &&
   bonusRes.passed &&
-  bonusRes.shardsCollected >= 30;
+  bonusRes.shardsCollected >= 55;
 
 const allLevelsClearance = levelRows.every((r) => r.clearancePassed);
 const allLevelsAntiCheat = levelRows.every((r) => r.antiCheatOk);

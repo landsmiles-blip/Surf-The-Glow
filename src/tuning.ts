@@ -6,7 +6,13 @@
 
 export type DimensionId = 1 | 2 | 3 | 4 | 5;
 export type KishoStage = 1 | 2 | 3 | 4;
-export type SkinId = 'astral_ring' | 'cosmic_donut' | 'neon_tire' | 'prism_wheel' | 'star_halo';
+export type SkinId =
+  | 'astral_ring'
+  | 'cosmic_donut'
+  | 'neon_tire'
+  | 'prism_wheel'
+  | 'star_halo'
+  | 'wisp_aurora';
 
 export interface SkinSpec {
   id: SkinId;
@@ -96,9 +102,16 @@ export const TUNING = {
   OPEN_SKY_MAX_Y: -1200, // Vertical open-sky stratosphere ceiling (D017)
   OPEN_SKY_RETURN_GRAVITY: 1400, // Gentle progressive soft return gravity above y = 0 (D017)
   OPEN_SKY_UPWARD_DAMP: 1.4, // Buoyant hang-time in upper sky before returning
-  CAMERA_VERTICAL_TRIGGER_Y: 260, // Smooth vertical camera pan when traveler climbs above y = 260u (D017)
-  CAMERA_VERTICAL_MAX_UP_Y: -1200, // Tracks upward into starry stratosphere (D017)
+  CAMERA_VERTICAL_TRIGGER_Y: 340, // Smooth vertical camera pan when traveler climbs above y = 340u (D017.5)
+  CAMERA_VERTICAL_MAX_UP_Y: -380, // Tracks upward into starry stratosphere while keeping horizon in reach (D017.5)
   CAMERA_VERTICAL_SMOOTH_RATE: 6.5, // Exponential vertical camera tracking rate (1/s)
+  PAD_CAMERA_SHIFT_FACTOR: 0.55, // Keeps touch pad synced with upward vertical camera pan (D017.5)
+  PAD_CAMERA_SHIFT_MAX_UP_U: 160, // Caps upward pad shift so anti-cheese guard stays 0.0% (D017.5)
+  NEAR_MISS_MARGIN_U: 28, // Edge-of-your-seat skim margin around non-highAltitude hazards (D017.5)
+  NEAR_MISS_BONUS_SHARDS: 2,
+  FLOW_TRIGGER_CHARGE: 5, // Chains needed (near-miss / air-catch / lantern) to trigger Glow Flow
+  FLOW_DURATION_S: 3.5,
+  WISP_SKIN_UNLOCK_COUNT: 10, // Cumulative rescued Firefly Wisps to unlock Wisp Crown skin
   RIBBON_RESTITUTION: 0.28, // Cushioned catch (no unwanted pogo); throws come from flicks/ramps (H2′ safe)
   RESTITUTION_SPEED_THRESHOLD: 60,
   RIBBON_WHIP_TRANSFER_K: 0.56,
@@ -244,6 +257,14 @@ export const SKINS: readonly SkinSpec[] = [
     tagline: 'Celestial crown with orbiting motes',
     primaryColor: '#FFFFFF',
     accentColor: '#FFE082',
+  },
+  {
+    id: 'wisp_aurora',
+    name: 'Wisp Crown',
+    cost: 0,
+    tagline: 'Rescued Firefly Wisp sanctuary aura (10 Wisps)',
+    primaryColor: '#FFFDF0',
+    accentColor: '#FFE885',
   },
 ] as const;
 

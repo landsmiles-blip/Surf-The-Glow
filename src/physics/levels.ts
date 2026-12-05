@@ -465,6 +465,8 @@ function buildOpenSkyEncounters(opts: {
   sigCount: 1;
   dynScale?: number;
   midlineKeepOut?: number;
+  sigFrac?: number;
+  phraseMode?: 'wave' | 'stair' | 'arch' | 'valley' | 'crown';
 }): EncounterSpec[] {
   const {
     count,
@@ -479,11 +481,14 @@ function buildOpenSkyEncounters(opts: {
     sigCount: _sigCount,
     dynScale = 1,
     midlineKeepOut = 0,
+    sigFrac = 0.62,
+    phraseMode = 'wave',
   } = opts;
 
   const out: EncounterSpec[] = [];
   const stepX = count > 1 ? (endX - startX) / (count - 1) : 0;
-  const sigIndices = new Set<number>([Math.round((count - 1) * 0.62)]);
+  const sigIndex = Math.round((count - 1) * 0.62);
+  const sigIndices = new Set<number>([sigIndex]);
 
   for (let i = 0; i < count; i++) {
     const t = count > 1 ? i / (count - 1) : 0;
@@ -492,7 +497,9 @@ function buildOpenSkyEncounters(opts: {
     const isBeforeSig = sigIndices.has(i + 1);
     const wasPrevSig = sigIndices.has(i - 1);
     const prevSpec = out.length > 0 ? out[out.length - 1] : null;
-    // Smooth cosmic sine-wave height modulation (L1 keeps a wide midline sightline; L2+ weave naturally across all lanes)
+    const waveOffset = 0;
+    void sigFrac;
+    void phraseMode;
     const rawSin = Math.sin(i * waveFreq + phaseOffset);
     const sign = rawSin >= 0 ? 1 : -1;
     // Keep first three obstacles after runway clearly off-midline so <5s early deaths stay <= 10%
@@ -512,7 +519,7 @@ function buildOpenSkyEncounters(opts: {
       const gateWasUpper = prevSpec.centerY <= 490;
       centerY = gateWasUpper ? 730 : 250;
     } else {
-      centerY = Math.round(490 + sign * shapedMag * waveAmpU * (0.82 + 0.18 * t));
+      centerY = Math.round(490 + sign * shapedMag * waveAmpU * (0.82 + 0.18 * t) + waveOffset);
     }
 
     const arch = isSig ? sigArch : skyArchs[i % skyArchs.length];
@@ -545,6 +552,7 @@ const HANDCRAFTED_BLUEPRINTS: readonly LevelBlueprint[] = [
       sigGapU: 204, waveAmpU: 180, waveFreq: 0.92, phaseOffset: -1.35,
       skyArchs: ['sky_mono', 'sky_lshard'],
       sigArch: 'sig_mono_gate', sigCount: 1, dynScale: 0.88, midlineKeepOut: 0.66,
+      sigFrac: 0.56, phraseMode: 'wave',
     }),
   },
   {
@@ -555,6 +563,7 @@ const HANDCRAFTED_BLUEPRINTS: readonly LevelBlueprint[] = [
       sigGapU: 142, waveAmpU: 140, waveFreq: 1.26, phaseOffset: -1.0,
       skyArchs: ['sky_mono', 'sky_orb', 'sky_lshard', 'sky_mono'],
       sigArch: 'sig_mono_gate', sigCount: 1, dynScale: 1.42, midlineKeepOut: 0.22,
+      sigFrac: 0.68, phraseMode: 'wave',
     }),
   },
   {
@@ -565,6 +574,7 @@ const HANDCRAFTED_BLUEPRINTS: readonly LevelBlueprint[] = [
       sigGapU: 140, waveAmpU: 156, waveFreq: 1.24, phaseOffset: -1.1,
       skyArchs: ['sky_mono', 'sky_orb', 'sky_lshard', 'sky_orb'],
       sigArch: 'sig_mono_gate', sigCount: 1, dynScale: 1.50, midlineKeepOut: 0.14,
+      sigFrac: 0.54, phraseMode: 'wave',
     }),
   },
   {
@@ -575,6 +585,7 @@ const HANDCRAFTED_BLUEPRINTS: readonly LevelBlueprint[] = [
       sigGapU: 128, waveAmpU: 166, waveFreq: 1.40, phaseOffset: -1.25,
       skyArchs: ['sky_orb', 'sky_lshard', 'sky_orb', 'sky_mono'],
       sigArch: 'sig_mono_gate', sigCount: 1, dynScale: 1.72, midlineKeepOut: 0.16,
+      sigFrac: 0.74, phraseMode: 'wave',
     }),
   },
 
@@ -587,6 +598,7 @@ const HANDCRAFTED_BLUEPRINTS: readonly LevelBlueprint[] = [
       sigGapU: 147, waveAmpU: 142, waveFreq: 0.98, phaseOffset: -0.35,
       skyArchs: ['sky_cross', 'sky_mono', 'sky_lshard', 'sky_petal'],
       sigArch: 'sig_cross_gate', sigCount: 1, dynScale: 1.25, midlineKeepOut: 0.22,
+      sigFrac: 0.54, phraseMode: 'stair',
     }),
   },
   {
@@ -597,6 +609,7 @@ const HANDCRAFTED_BLUEPRINTS: readonly LevelBlueprint[] = [
       sigGapU: 150, waveAmpU: 190, waveFreq: 1.08, phaseOffset: -0.25,
       skyArchs: ['sky_cross', 'sky_orb', 'sky_petal', 'sky_lshard'],
       sigArch: 'sig_cross_gate', sigCount: 1, dynScale: 1.40, midlineKeepOut: 0.22,
+      sigFrac: 0.68, phraseMode: 'stair',
     }),
   },
   {
@@ -607,6 +620,7 @@ const HANDCRAFTED_BLUEPRINTS: readonly LevelBlueprint[] = [
       sigGapU: 131, waveAmpU: 134, waveFreq: 1.38, phaseOffset: -0.60,
       skyArchs: ['sky_cross', 'sky_petal', 'sky_orb', 'sky_lshard'],
       sigArch: 'sig_cross_gate', sigCount: 1, dynScale: 1.65, midlineKeepOut: 0.10,
+      sigFrac: 0.60, phraseMode: 'stair',
     }),
   },
   {
@@ -617,6 +631,7 @@ const HANDCRAFTED_BLUEPRINTS: readonly LevelBlueprint[] = [
       sigGapU: 130, waveAmpU: 152, waveFreq: 1.52, phaseOffset: -1.1,
       skyArchs: ['sky_cross', 'sky_orb', 'sky_petal', 'sky_orb'],
       sigArch: 'sig_cross_gate', sigCount: 1, dynScale: 1.76, midlineKeepOut: 0.0,
+      sigFrac: 0.74, phraseMode: 'stair',
     }),
   },
 
@@ -629,6 +644,7 @@ const HANDCRAFTED_BLUEPRINTS: readonly LevelBlueprint[] = [
       sigGapU: 148, waveAmpU: 164, waveFreq: 0.98, phaseOffset: -1.1,
       skyArchs: ['sky_pendulum', 'sky_stalactite', 'sky_cross', 'sky_orb'],
       sigArch: 'sig_stal_pend_gate', sigCount: 1, dynScale: 1.24, midlineKeepOut: 0.20,
+      sigFrac: 0.54, phraseMode: 'arch',
     }),
   },
   {
@@ -639,6 +655,7 @@ const HANDCRAFTED_BLUEPRINTS: readonly LevelBlueprint[] = [
       sigGapU: 145, waveAmpU: 168, waveFreq: 1.22, phaseOffset: -1.35,
       skyArchs: ['sky_pendulum', 'sky_cross', 'sky_petal', 'sky_orb'],
       sigArch: 'sig_stal_pend_gate', sigCount: 1, dynScale: 1.38, midlineKeepOut: 0.24,
+      sigFrac: 0.68, phraseMode: 'arch',
     }),
   },
   {
@@ -649,6 +666,7 @@ const HANDCRAFTED_BLUEPRINTS: readonly LevelBlueprint[] = [
       sigGapU: 135, waveAmpU: 154, waveFreq: 1.32, phaseOffset: -1.30,
       skyArchs: ['sky_pendulum', 'sky_stalactite', 'sky_petal', 'sky_orb'],
       sigArch: 'sig_stal_pend_gate', sigCount: 1, dynScale: 1.56, midlineKeepOut: 0.26,
+      sigFrac: 0.60, phraseMode: 'arch',
     }),
   },
   {
@@ -659,6 +677,7 @@ const HANDCRAFTED_BLUEPRINTS: readonly LevelBlueprint[] = [
       sigGapU: 127, waveAmpU: 158, waveFreq: 1.44, phaseOffset: -1.1,
       skyArchs: ['sky_cross', 'sky_petal', 'sky_orb', 'sky_pendulum'],
       sigArch: 'sig_stal_pend_gate', sigCount: 1, dynScale: 1.72, midlineKeepOut: 0.16,
+      sigFrac: 0.74, phraseMode: 'arch',
     }),
   },
 
@@ -671,6 +690,7 @@ const HANDCRAFTED_BLUEPRINTS: readonly LevelBlueprint[] = [
       sigGapU: 152, waveAmpU: 174, waveFreq: 0.98, phaseOffset: -1.1,
       skyArchs: ['sky_pulse', 'sky_comet', 'sky_pulse', 'sky_cross'],
       sigArch: 'sig_pulse_gate', sigCount: 1, dynScale: 1.22, midlineKeepOut: 0.26,
+      sigFrac: 0.54, phraseMode: 'valley',
     }),
   },
   {
@@ -681,6 +701,7 @@ const HANDCRAFTED_BLUEPRINTS: readonly LevelBlueprint[] = [
       sigGapU: 136, waveAmpU: 146, waveFreq: 1.36, phaseOffset: -0.7,
       skyArchs: ['sky_pulse', 'sky_comet', 'sky_cross', 'sky_comet'],
       sigArch: 'sig_pulse_gate', sigCount: 1, dynScale: 1.52, midlineKeepOut: 0.16,
+      sigFrac: 0.68, phraseMode: 'valley',
     }),
   },
   {
@@ -691,6 +712,7 @@ const HANDCRAFTED_BLUEPRINTS: readonly LevelBlueprint[] = [
       sigGapU: 131, waveAmpU: 164, waveFreq: 1.40, phaseOffset: -1.35,
       skyArchs: ['sky_orb', 'sky_petal', 'sky_pulse', 'sky_comet'],
       sigArch: 'sig_pulse_gate', sigCount: 1, dynScale: 1.60, midlineKeepOut: 0.14,
+      sigFrac: 0.60, phraseMode: 'valley',
     }),
   },
   {
@@ -701,6 +723,7 @@ const HANDCRAFTED_BLUEPRINTS: readonly LevelBlueprint[] = [
       sigGapU: 124, waveAmpU: 140, waveFreq: 1.54, phaseOffset: -1.1,
       skyArchs: ['sky_comet', 'sky_pulse', 'sky_comet', 'sky_cross'],
       sigArch: 'sig_pulse_gate', sigCount: 1, dynScale: 1.82, midlineKeepOut: 0.08,
+      sigFrac: 0.74, phraseMode: 'valley',
     }),
   },
 
@@ -713,6 +736,7 @@ const HANDCRAFTED_BLUEPRINTS: readonly LevelBlueprint[] = [
       sigGapU: 152, waveAmpU: 192, waveFreq: 0.96, phaseOffset: -1.1,
       skyArchs: ['sky_cross', 'sky_pendulum', 'sky_pulse', 'sky_comet'],
       sigArch: 'sig_crown_gate', sigCount: 1, dynScale: 1.20, midlineKeepOut: 0.32,
+      sigFrac: 0.54, phraseMode: 'crown',
     }),
   },
   {
@@ -723,6 +747,7 @@ const HANDCRAFTED_BLUEPRINTS: readonly LevelBlueprint[] = [
       sigGapU: 146, waveAmpU: 188, waveFreq: 1.10, phaseOffset: -1.15,
       skyArchs: ['sky_petal', 'sky_comet', 'sky_pendulum', 'sky_pulse'],
       sigArch: 'sig_crown_gate', sigCount: 1, dynScale: 1.40, midlineKeepOut: 0.18,
+      sigFrac: 0.68, phraseMode: 'crown',
     }),
   },
   {
@@ -733,6 +758,7 @@ const HANDCRAFTED_BLUEPRINTS: readonly LevelBlueprint[] = [
       sigGapU: 132, waveAmpU: 154, waveFreq: 1.28, phaseOffset: -1.1,
       skyArchs: ['sky_comet', 'sky_cross', 'sky_pendulum', 'sky_pulse'],
       sigArch: 'sig_crown_gate', sigCount: 1, dynScale: 1.60, midlineKeepOut: 0.02,
+      sigFrac: 0.60, phraseMode: 'crown',
     }),
   },
   {
@@ -743,6 +769,7 @@ const HANDCRAFTED_BLUEPRINTS: readonly LevelBlueprint[] = [
       sigGapU: 126, waveAmpU: 176, waveFreq: 1.44, phaseOffset: -1.15,
       skyArchs: ['sky_comet', 'sky_petal', 'sky_pendulum', 'sky_pulse'],
       sigArch: 'sig_crown_gate', sigCount: 1, dynScale: 1.72, midlineKeepOut: 0.16,
+      sigFrac: 0.74, phraseMode: 'crown',
     }),
   },
 ];
@@ -859,12 +886,12 @@ function buildFromEncounters(params: {
     });
   });
 
-  // Sparse compact high-altitude hazards above y = 0 (D017 risk/reward stratosphere + zero sky-cheese)
+  // Sparse compact high-altitude hazards strictly above y = 24u (zero interference with main-sky corridors)
   if (levelNumber >= 2) {
     const hiCount: number = 4;
     const hiStart = Math.max(960, (encounters[0]?.x ?? 600) + 340);
     const hiEnd = lengthUnits - 460;
-    const hiAlts = [-58, -32, -84, -46];
+    const hiAlts = [-76, -144, -102, -174];
     for (let k = 0; k < hiCount; k++) {
       const frac = hiCount === 1 ? 0.5 : k / (hiCount - 1);
       const hx = Math.round(hiStart + frac * (hiEnd - hiStart));
@@ -876,11 +903,11 @@ function buildFromEncounters(params: {
           x: hx,
           y: hy,
           width: dimensionId === 4 && k === 3 ? 72 : 86,
-          height: dimensionId === 4 && k === 3 ? 72 : 64,
+          height: dimensionId === 4 && k === 3 ? 72 : 68,
           pulseAmp: dimensionId === 4 && k === 3 ? 0.22 : undefined,
           liveRadius: dimensionId === 4 && k === 3 ? 36 : undefined,
-          oscAmp: 46,
-          oscFreq: 1.48,
+          oscAmp: 52,
+          oscFreq: 1.52,
           oscPhase: k * 1.35,
           highAltitude: true,
         }),
@@ -910,19 +937,19 @@ function buildFromEncounters(params: {
   } else {
     const highPos = nudgeToClearSky(
       Math.round(lengthUnits * 0.36),
-      -70,
+      145,
       hazards,
       98,
-      -170,
-      90,
+      95,
+      215,
     );
     const lowPos = nudgeToClearSky(
       Math.round(lengthUnits * 0.72),
-      810,
+      785,
       hazards,
       98,
       710,
-      860,
+      845,
     );
     lanterns.push(
       {
@@ -985,27 +1012,30 @@ function buildFromEncounters(params: {
 }
 
 /**
- * Zero-Death Tension-Release Bonus Rift (450m, 3 stacked horizontal rows at comfortable cruise altitudes — D017).
- * With 54u magnetic pickup halo, gliding straight through the center lane harvests all 3 rows effortlessly.
+ * Zero-Death Tension-Release Bonus Rift (450m, 38 dense stacked horizontal columns x 3 rows = 114 shards — D017.5).
+ * With 54u magnetic vacuum pull + flying shard trails, gliding straight through harvests all 3 rows effortlessly.
  */
 export function createBonusRift(afterLevel: number): LevelDefinition {
   const lengthM = TUNING.BONUS_RIFT_LENGTH_M;
   const lengthUnits = lengthM * TUNING.UNITS_PER_METER;
   const shards: ResonanceShard[] = [];
-  const cols = 20;
-  const rowOffsets = [-44, 0, 44] as const;
+  const cols = 38;
+  const rowOffsets = [-42, 0, 42] as const;
   for (let c = 0; c < cols; c++) {
     const frac = c / (cols - 1);
-    const x = Math.round(420 + frac * (lengthUnits - 800));
-    const plateauY = c < 7 ? 450 : c < 14 ? 530 : 460;
+    const x = Math.round(380 + frac * (lengthUnits - 760));
+    const plateauY =
+      475 -
+      Math.sin(frac * Math.PI * 2.2) * 58 -
+      Math.sin(frac * Math.PI) * 28;
     for (let r = 0; r < rowOffsets.length; r++) {
       shards.push({
         id: `bonus_${afterLevel}_c${c + 1}_r${r + 1}`,
         x,
-        y: plateauY + rowOffsets[r],
+        y: Math.round(plateauY + rowOffsets[r]),
         radius: TUNING.SHARD_RADIUS_U,
         collected: false,
-        pulsePhase: c * 0.35 + r * 0.4,
+        pulsePhase: c * 0.28 + r * 0.4,
       });
     }
   }

@@ -26,6 +26,7 @@ function getHud(): HudElements {
   return {
     canvas: byId<HTMLCanvasElement>('game-canvas'),
     dialogRealmBadge: byId<HTMLElement>('dialog-realm-badge'),
+    wispHud: byId<HTMLElement>('hud-wisps'),
     shardCount: byId<HTMLElement>('hud-shards'),
     shopBtn: byId<HTMLButtonElement>('btn-shop'),
     muteBtn: byId<HTMLButtonElement>('btn-mute'),
@@ -44,6 +45,9 @@ function getHud(): HudElements {
     completeStars: byId<HTMLElement>('complete-stars'),
     completeShards: byId<HTMLElement>('complete-shards'),
     completeWisps: byId<HTMLElement>('complete-wisps'),
+    completeNextSkin: byId<HTMLElement>('complete-next-skin'),
+    completeNextSkinFill: byId<HTMLElement>('complete-next-skin-fill'),
+    completeNextSkinLabel: byId<HTMLElement>('complete-next-skin-label'),
     rewardedPanel: byId<HTMLElement>('rewarded-panel'),
     multNeedle: byId<HTMLElement>('mult-needle'),
     claimMultBtn: byId<HTMLButtonElement>('btn-claim-mult'),
