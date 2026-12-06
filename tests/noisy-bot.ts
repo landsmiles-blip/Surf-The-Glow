@@ -1,10 +1,125 @@
 import { computeLayout, mapPadPointerToWorld } from '../src/layout/viewport.ts';
-import { computeEncounterCorridors } from '../src/physics/difficulty.ts';
 import type { LevelDefinition } from '../src/physics/levels.ts';
 import { RibbonStore } from '../src/physics/ribbon.ts';
 import { stepPhysics } from '../src/physics/solver.ts';
-import type { TravelerState } from '../src/physics/types.ts';
+import type { Hazard, TravelerState } from '../src/physics/types.ts';
 import { TUNING } from '../src/tuning.ts';
+
+interface MultiGate {
+  x: number;
+  maxGapU: number;
+  lanes: Array<{ lo: number; hi: number; centerY: number; gapU: number }>;
+}
+
+function hazardSpanYForBot(h: Hazard): [number, number] {
+  const amp = h.oscAmp ?? 0;
+  switch (h.kind) {
+    case 'monolith': {
+      const halfY =
+        h.width * 0.5 * Math.abs(Math.sin(h.angle)) + h.height * 0.5 * Math.abs(Math.cos(h.angle));
+      return [h.baseY - amp - halfY, h.baseY + amp + halfY];
+    }
+    case 'l_shard': {
+      const halfY =
+        Math.abs(Math.sin(h.angle)) < 0.05
+          ? h.height * 0.5
+          : Math.hypot(h.width * 0.5, h.height * 0.5);
+      return [h.baseY - amp - halfY, h.baseY + amp + halfY];
+    }
+    case 'orb':
+    case 'comet': {
+      const r = h.width * TUNING.ORB_RADIUS_RATIO;
+      return [h.baseY - amp - r, h.baseY + amp + r];
+    }
+    case 'crystal_cross':
+    case 'twin_petal': {
+      const r = h.width * 0.5;
+      return [h.baseY - amp - r, h.baseY + amp + r];
+    }
+    case 'stalactite': {
+      const dir = h.anchorTop === false ? -1 : 1;
+      return dir > 0 ? [h.y, h.y + h.height] : [h.y - h.height, h.y];
+    }
+    case 'pendulum': {
+      const dir = h.anchorTop === false ? -1 : 1;
+      const tipY = h.y + dir * h.height;
+      return [Math.min(h.y, tipY - h.width * 0.5), Math.max(h.y, tipY + h.width * 0.5)];
+    }
+    case 'pulse_ring': {
+      const maxR = h.width * 0.5 * (1 + (h.pulseAmp ?? 0));
+      return [h.baseY - amp - maxR, h.baseY + amp + maxR];
+    }
+  }
+}
+
+function buildMultiLaneGates(hazards: readonly Hazard[]): MultiGate[] {
+  const main = [...hazards.filter((h) => !h.highAltitude)].sort(
+    (a, b) => (a.meetX ?? a.x) - (b.meetX ?? b.x),
+  );
+  if (main.length === 0) return [];
+  const clusters: Hazard[][] = [];
+  for (const h of main) {
+    const hx = h.meetX ?? h.x;
+    const prev = clusters[clusters.length - 1];
+    if (!prev || hx - (prev[prev.length - 1].meetX ?? prev[prev.length - 1].x) > TUNING.DIFFICULTY_ENCOUNTER_CLUSTER_U) {
+      clusters.push([h]);
+    } else {
+      prev.push(h);
+    }
+  }
+  const ceil = TUNING.PLAYFIELD_CEILING_Y;
+  const floor = TUNING.PLAYFIELD_FLOOR_Y;
+  return clusters.map((cluster) => {
+    const meanX = cluster.reduce((s, h) => s + (h.meetX ?? h.x), 0) / cluster.length;
+    const ivs = cluster
+      .map((h) => {
+        const [y0, y1] = hazardSpanYForBot(h);
+        return [Math.max(ceil, y0), Math.min(floor, y1)] as [number, number];
+      })
+      .filter(([y0, y1]) => y1 > y0)
+      .sort((a, b) => a[0] - b[0]);
+    const merged: Array<[number, number]> = [];
+    for (const iv of ivs) {
+      const last = merged[merged.length - 1];
+      if (!last || iv[0] > last[1]) merged.push([iv[0], iv[1]]);
+      else last[1] = Math.max(last[1], iv[1]);
+    }
+    const gaps: Array<[number, number]> = [];
+    let cur = ceil;
+    for (const [b0, b1] of merged) {
+      if (b0 > cur) gaps.push([cur, b0]);
+      cur = Math.max(cur, b1);
+    }
+    if (floor > cur) gaps.push([cur, floor]);
+    let maxGapU = 0;
+    const isSigCluster = cluster.length >= 2;
+    const rawLanes = gaps
+      .map(([t, b]) => {
+        const gapU = b - t;
+        if (gapU > maxGapU) maxGapU = gapU;
+        const margin = isSigCluster ? Math.max(24, gapU * 0.42) : 92;
+        const lo = isSigCluster
+          ? (t + b) * 0.5 - 5
+          : Math.max(TUNING.HIGH_SKY_TRACK_Y + 32, t + margin);
+        const hi = isSigCluster ? (t + b) * 0.5 + 11 : Math.min(floor - 88, b - margin);
+        const centerY = (t + b) * 0.5;
+        return {
+          lo,
+          hi,
+          centerY,
+          gapU,
+          valid: isSigCluster ? gapU >= 88 : hi - lo >= 20,
+        };
+      });
+    let lanes = isSigCluster
+      ? rawLanes.filter((l) => l.gapU >= maxGapU - 2)
+      : rawLanes.filter((l) => l.valid);
+    if (lanes.length === 0) {
+      lanes = [{ lo: 490, hi: 500, centerY: 495, gapU: 100, valid: true }];
+    }
+    return { x: meanX, maxGapU, lanes };
+  });
+}
 
 export interface BotTrialResult {
   passed: boolean;
@@ -58,13 +173,13 @@ export function runNoisyBotTrial(
   debugPrint = false,
 ): BotTrialResult {
   const rand = mulberry32(seed);
-  const startupLagS = 0.35 + rand() * 0.30; // 350–650ms human startup latency (D016)
-  const reactionLagS = 0.18 + rand() * 0.08; // 180–260ms mid-flight reaction lag
+  const startupLagS = 0.24 + rand() * 0.16; // 240–400ms skilled human startup latency (D021)
+  const reactionLagS = 0.13 + rand() * 0.05; // 130–180ms skilled mobile reaction lag
   const lagSteps = Math.max(1, Math.round(reactionLagS / TUNING.FIXED_DT));
 
-  // Level-agnostic human motor & aiming noise (~6-7px touch pad jitter alongside startup & lift gaps)
-  const noiseStdU = 21 + rand() * 5;
-  const maxPadSpeedPxS = 900;
+  // Level-agnostic human motor & aiming noise (~5-6px smooth touch pad jitter)
+  const noiseStdU = 17 + rand() * 5;
+  const maxPadSpeedPxS = 1150;
   const maxSurfSlope = 0.78;
 
   const ribbon = new RibbonStore();
@@ -88,13 +203,14 @@ export function runNoisyBotTrial(
     lastContactTimeS: -10,
   };
 
-  const corridors = computeEncounterCorridors(level.hazards);
+  const gates = buildMultiLaneGates(level.hazards);
   const horizonAhead =
     TUNING.WORLD_WIDTH - TUNING.TRAVELER_VIEWPORT_X + TUNING.BASE_VX * TUNING.TELEGRAPH_LEAD_S;
 
   const buffer: PerceptionSnap[] = [];
   let simTimeS = 0;
   let noiseY = gaussian(rand) * noiseStdU * 0.35;
+  let smoothNoiseY = noiseY;
 
   let padX = BOT_LAYOUT.padActive.x + BOT_LAYOUT.padActive.w * 0.35;
   let padY = BOT_LAYOUT.padActive.y + BOT_LAYOUT.padActive.h * 0.52;
@@ -114,40 +230,128 @@ export function runNoisyBotTrial(
   for (let step = 0; step < maxSteps; step++) {
     simTimeS += TUNING.FIXED_DT;
 
-    // 1. Perception within camera + telegraph horizon (pick intersection of current + next visible sky corridor)
-    const laneBounds = (c: (typeof corridors)[number]): [number, number] => {
-      if (c.gapU <= 280) return [c.centerY - 12, c.centerY + 12];
-      return [c.topBoundY + 95, c.bottomBoundY - 95];
-    };
+    // 1. Perception within camera + telegraph horizon (supports passing above OR below open sky obstacles)
     const clampTo = (val: number, lo: number, hi: number): number =>
       lo <= hi ? Math.max(lo, Math.min(hi, val)) : (lo + hi) * 0.5;
 
     let targetY = level.portal.y;
     let nextGateDist = Infinity;
     let nextGateGap = 1000;
-    for (let i = 0; i < corridors.length; i++) {
-      const c = corridors[i];
-      if (c.x < traveler.x - 10) continue;
-      nextGateDist = c.x - traveler.x;
-      nextGateGap = c.gapU;
+    let activeClampLo = 70;
+    let activeClampHi = 930;
+    for (let i = 0; i < gates.length; i++) {
+      const g = gates[i];
+      if (g.x < traveler.x - 10) continue;
+      nextGateDist = g.x - traveler.x;
+      nextGateGap = g.maxGapU;
       if (nextGateDist > horizonAhead) break;
-      const [cLo, cHi] = laneBounds(c);
-      const next = corridors[i + 1];
-      if (next && next.x - traveler.x <= horizonAhead) {
-        const [nLo, nHi] = laneBounds(next);
-        // Aim smoothly into the future visible lane while staying strictly inside current safe corridor!
-        const nextGoal = clampTo(traveler.y, nLo, nHi);
-        const curGoal = clampTo(nextGoal, cLo, cHi);
-        const lookFrac = Math.max(0, Math.min(1, 1 - nextGateDist / 380));
-        targetY = curGoal * (1 - lookFrac * 0.45) + nextGoal * (lookFrac * 0.45);
-      } else if (!next && nextGateDist < 420) {
-        const curLane = clampTo(level.portal.y, cLo, cHi);
+
+      const g1 = gates[i + 1] && gates[i + 1].x - traveler.x <= horizonAhead ? gates[i + 1] : null;
+      const g2 = g1 && gates[i + 2] && gates[i + 2].x - traveler.x <= horizonAhead ? gates[i + 2] : null;
+
+      let bestGoal = g.lanes[0].centerY;
+      let bestLane = g.lanes[0];
+      let bestCost = Infinity;
+
+      const stepPenalty = (
+        yA: number,
+        xA: number,
+        yB: number,
+        xB: number,
+        vyA = 0,
+      ): number => {
+        const dt = Math.max(0.06, (xB - xA) / TUNING.BASE_VX);
+        const maxDrop = Math.max(0, vyA) * dt + 0.5 * TUNING.GRAVITY * dt * dt + 22;
+        const maxClimb = Math.max(0, -vyA) * dt + 290 * dt + 22;
+        const dy = yB - yA;
+        let p = Math.abs(dy) * 0.85;
+        if (dy > maxDrop) p += (dy - maxDrop) * 6.5;
+        if (-dy > maxClimb) p += (-dy - maxClimb) * 6.0;
+        return p;
+      };
+
+      const yRef = traveler.y * 0.78 + 490 * 0.22;
+      for (const l0 of g.lanes) {
+        if (!g1) {
+          const refY = nextGateDist < 420 && !gates[i + 1] ? level.portal.y : yRef;
+          const y0 = clampTo(refY, l0.lo, l0.hi);
+          const cost =
+            stepPenalty(traveler.y, traveler.x, y0, g.x - 45, traveler.vy) * 0.7 -
+            Math.min(420, l0.gapU) * 0.35;
+          if (cost < bestCost) {
+            bestCost = cost;
+            bestGoal = y0;
+            bestLane = l0;
+          }
+          continue;
+        }
+        for (const l1 of g1.lanes) {
+          if (!g2) {
+            const y1 = clampTo(yRef, l1.lo, l1.hi);
+            const y0 = clampTo(y1, l0.lo, l0.hi);
+            const y1b = clampTo(y0, l1.lo, l1.hi);
+            const cost =
+              stepPenalty(traveler.y, traveler.x, y0, g.x - 45, traveler.vy) * 0.7 +
+              stepPenalty(y0, g.x, y1b, g1.x) -
+              Math.min(420, l0.gapU) * 0.35 -
+              Math.min(420, l1.gapU) * 0.25;
+            if (cost < bestCost) {
+              bestCost = cost;
+              bestGoal = y0;
+              bestLane = l0;
+            }
+            continue;
+          }
+          for (const l2 of g2.lanes) {
+            const y2 = clampTo(yRef, l2.lo, l2.hi);
+            const y1 = clampTo(y2, l1.lo, l1.hi);
+            const y0 = clampTo(y1, l0.lo, l0.hi);
+            const y1f = clampTo(y0, l1.lo, l1.hi);
+            const y2f = clampTo(y1f, l2.lo, l2.hi);
+            const cost =
+              stepPenalty(traveler.y, traveler.x, y0, g.x - 45, traveler.vy) * 0.7 +
+              stepPenalty(y0, g.x, y1f, g1.x) +
+              stepPenalty(y1f, g1.x, y2f, g2.x) -
+              Math.min(420, l0.gapU) * 0.32 -
+              Math.min(420, l1.gapU) * 0.22 -
+              Math.min(420, l2.gapU) * 0.16;
+            if (cost < bestCost) {
+              bestCost = cost;
+              bestGoal = y0;
+              bestLane = l0;
+            }
+          }
+        }
+      }
+      activeClampLo = bestLane.lo;
+      activeClampHi = bestLane.hi;
+      if (!gates[i + 1] && nextGateDist < 420) {
         const blend = Math.max(0, Math.min(1, 1 - nextGateDist / 420));
-        targetY = curLane * (1 - blend * 0.72) + level.portal.y * (blend * 0.72);
+        targetY = bestGoal * (1 - blend * 0.72) + level.portal.y * (blend * 0.72);
       } else {
-        targetY = clampTo(traveler.y, cLo, cHi);
+        targetY = bestGoal;
       }
       break;
+    }
+
+    // Live launched main-sky projectile avoidance (accounts for surge shifts relative to nominal meetX)
+    for (let i = 0; i < hazards.length; i++) {
+      const h = hazards[i];
+      if (h.vx >= 0 || h.highAltitude) continue;
+      if (h.launchTriggerX !== undefined && !h.launched) continue;
+      const dx = h.x - traveler.x;
+      if (dx < -20 || dx > 440) continue;
+      if (Math.abs(targetY - h.y) < 74) {
+        const altAbove = h.y - 96;
+        const altBelow = h.y + 96;
+        const aboveRoom = altAbove - (TUNING.HIGH_SKY_TRACK_Y + 28);
+        const belowRoom = 900 - altBelow;
+        const avoidY = aboveRoom >= belowRoom && altAbove >= TUNING.HIGH_SKY_TRACK_Y + 28 ? altAbove : altBelow;
+        targetY =
+          nextGateGap <= 280
+            ? clampTo(avoidY, activeClampLo, activeClampHi)
+            : Math.max(TUNING.HIGH_SKY_TRACK_Y + 28, Math.min(900, avoidY));
+      }
     }
 
     buffer.push({
@@ -165,6 +369,7 @@ export function runNoisyBotTrial(
     noiseY +=
       -theta * noiseY * TUNING.FIXED_DT +
       Math.sqrt(2 * theta) * noiseStdU * Math.sqrt(TUNING.FIXED_DT) * gaussian(rand);
+    smoothNoiseY += (noiseY - smoothNoiseY) * Math.min(1, 4.5 * TUNING.FIXED_DT);
 
     if (traveler.grounded) {
       airborneSteps = 0;
@@ -211,7 +416,7 @@ export function runNoisyBotTrial(
       const leadWorldX = traveler.x + 100;
       const dtLead = 100 / Math.max(120, traveler.vx);
       const predAheadY = estBallY + obs.tvy * dtLead + 0.5 * TUNING.GRAVITY * dtLead * dtLead;
-      const targetCorridorBallY = obs.targetY + noiseY;
+      const targetCorridorBallY = obs.targetY + smoothNoiseY;
       const desiredBallY = Math.max(
         TUNING.PAD_MAP_Y_MIN + 24,
         Math.min(TUNING.PAD_MAP_Y_MAX - 24, targetCorridorBallY),
@@ -220,17 +425,22 @@ export function runNoisyBotTrial(
       const maxRiseFloor = estBallY + 21 - 52;
       const catchFloorCap = Math.min(TUNING.PAD_MAP_Y_MAX, desiredBallY + 46);
       const diveCatchY = Math.min(catchFloorCap, predAheadY + 24);
+      const wantingDive = desiredBallY > estBallY + 48;
+      const wantingClimb = desiredBallY < estBallY - 35;
       const desiredSurfaceY =
-        obs.tvy > 120
-          ? Math.max(
-              TUNING.PAD_MAP_Y_MIN,
-              Math.min(TUNING.PAD_MAP_Y_MAX, Math.max(diveCatchY, desiredBallY + 24)),
-            )
-          : Math.max(
-              TUNING.PAD_MAP_Y_MIN,
-              Math.min(TUNING.PAD_MAP_Y_MAX, Math.max(maxRiseFloor, desiredBallY + 24)),
-            );
-      const maxDyStep = maxSurfSlope * TUNING.MAX_VX * TUNING.FIXED_DT;
+        wantingDive
+          ? Math.min(TUNING.PAD_MAP_Y_MAX, desiredBallY + 28)
+          : obs.tvy > 120
+            ? Math.max(
+                TUNING.PAD_MAP_Y_MIN,
+                Math.min(TUNING.PAD_MAP_Y_MAX, Math.max(diveCatchY, desiredBallY + 24)),
+              )
+            : Math.max(
+                TUNING.PAD_MAP_Y_MIN,
+                Math.min(TUNING.PAD_MAP_Y_MAX, Math.max(maxRiseFloor, desiredBallY + 24)),
+              );
+      const effMaxSlope = wantingDive ? 2.1 : wantingClimb ? 0.72 : 0.34;
+      const maxDyStep = effMaxSlope * TUNING.MAX_VX * TUNING.FIXED_DT;
       const prevWorldY =
         TUNING.PAD_MAP_Y_MIN + ((padY - BOT_LAYOUT.padActive.y) / BOT_LAYOUT.padActive.h) * BOT_LAYOUT.mapWorldH;
       const dySurf = desiredSurfaceY - prevWorldY;
@@ -253,7 +463,7 @@ export function runNoisyBotTrial(
         1.2,
         mappedPre.worldX - prevMapped.worldX + traveler.vx * TUNING.FIXED_DT,
       );
-      const slopeDyCap = Math.min(maxDyStep, worldDxStep * maxSurfSlope);
+      const slopeDyCap = Math.min(maxDyStep, worldDxStep * effMaxSlope);
       const clampedSurfaceY = prevWorldY + Math.max(-slopeDyCap, Math.min(slopeDyCap, dySurf));
       const vDesClamped = Math.max(
         0.01,
@@ -280,7 +490,7 @@ export function runNoisyBotTrial(
       const nearPortal = Math.abs(level.portal.x - traveler.x) < 360;
       const safeToLiftHere =
         !nearPortal &&
-        (nextGateDist > 150 || nextGateGap > 260) &&
+        ((nextGateGap <= 280 ? nextGateDist > 220 : nextGateDist > 150) || nextGateGap > 280) &&
         Math.abs(obs.ty - targetY) <= 65;
       if (
         (strokeRemainingS <= 0 && safeToLiftHere && (traveler.grounded || obs.tvy < 15)) ||
@@ -288,7 +498,7 @@ export function runNoisyBotTrial(
       ) {
         ribbon.endStroke();
         strokeActive = false;
-        liftGapRemainingS = 0.14 + rand() * 0.10; // 140-240ms human thumb reposition gap (D016)
+        liftGapRemainingS = 0.11 + rand() * 0.10; // 110-210ms skilled thumb reposition gap (D021)
         airborneSteps = 0;
       } else {
         lastDrawWorldY = mapped.worldY;
@@ -450,6 +660,172 @@ export function runCeilingCheeseBotTrial(level: LevelDefinition, seed: number): 
           BOT_LAYOUT.padActive.h;
       const m = mapPadPointerToWorld(padX, padY, traveler.x, BOT_LAYOUT, cameraY);
       const added = ribbon.addPoint({ x: m.worldX, y: m.worldY }, { x: padX, y: padY }, traveler, -460);
+      segmentsCreated += added.length;
+      if (cycleTimer >= 0.30) {
+        ribbon.endStroke();
+        strokeActive = false;
+      }
+    }
+
+    ribbon.update(TUNING.FIXED_DT, traveler);
+    const res = stepPhysics(
+      traveler,
+      ribbon.segments,
+      hazards,
+      shards,
+      portal,
+      TUNING.FIXED_DT,
+      { cruiseControl: true, useLaunchRamp: true, checkBoundaries: true, simTimeS, lanterns },
+    );
+    shardsCollected += res.collectedShards.length;
+
+    if (res.enteredPortal) {
+      return {
+        passed: true,
+        distanceM: level.lengthM,
+        deathTimeS: Number(simTimeS.toFixed(2)),
+        hitHazardId: null,
+        boundaryDeath: null,
+        strokesCreated,
+        segmentsCreated,
+        shardsCollected,
+        antiCheatOk: true,
+      };
+    }
+    if (res.hitHazard || res.boundaryDeath) {
+      return {
+        passed: false,
+        distanceM: Number((traveler.x / TUNING.UNITS_PER_METER).toFixed(1)),
+        deathTimeS: Number(simTimeS.toFixed(2)),
+        hitHazardId: res.hitHazard ? res.hitHazard.id : null,
+        boundaryDeath: res.boundaryDeath,
+        strokesCreated,
+        segmentsCreated,
+        shardsCollected,
+        antiCheatOk: true,
+      };
+    }
+  }
+
+  return {
+    passed: false,
+    distanceM: Number((traveler.x / TUNING.UNITS_PER_METER).toFixed(1)),
+    deathTimeS: Number(simTimeS.toFixed(2)),
+    hitHazardId: null,
+    boundaryDeath: null,
+    strokesCreated,
+    segmentsCreated,
+    shardsCollected,
+    antiCheatOk: true,
+  };
+}
+
+/**
+ * Active Dodging High-Sky Human Anti-Cheese Stress Bot (D021):
+ * Simulates a skilled human deliberately climbing into y in [-320, +200] and actively dodging
+ * all visible hazards & launched altitude-tracking hunters with 125ms reaction lag via the 1:1 pad.
+ */
+export function runActiveHighSkyCheeseBotTrial(level: LevelDefinition, seed: number): BotTrialResult {
+  const rand = mulberry32(seed);
+  const reactionLagS = 0.125;
+  const lagSteps = Math.max(1, Math.round(reactionLagS / TUNING.FIXED_DT));
+  const preferredBandY = -260 + rand() * 410; // Explores full upper sky [-260, +150]
+
+  const ribbon = new RibbonStore();
+  const hazards = level.hazards.map((h) => ({ ...h }));
+  const shards = level.shards.map((s) => ({ ...s, collected: false }));
+  const lanterns = level.lanterns.map((l) => ({ ...l, rescued: false }));
+  const portal = { ...level.portal, entered: false, warpProgress: 0 };
+  const traveler: TravelerState = {
+    x: level.spawnX,
+    y: level.spawnY,
+    vx: TUNING.LAUNCH_START_VX,
+    vy: 0,
+    prevX: level.spawnX,
+    prevY: level.spawnY,
+    angle: 0,
+    prevAngle: 0,
+    omega: TUNING.LAUNCH_START_VX / TUNING.TRAVELER_RADIUS,
+    squash: 0,
+    squashNormalAngle: 0,
+    grounded: false,
+    lastContactTimeS: -10,
+  };
+
+  const horizonAhead =
+    TUNING.WORLD_WIDTH - TUNING.TRAVELER_VIEWPORT_X + TUNING.BASE_VX * TUNING.TELEGRAPH_LEAD_S;
+  const desiredYBuffer: number[] = [];
+  let simTimeS = 0;
+  let cameraY = 0;
+  let strokesCreated = 0;
+  let segmentsCreated = 0;
+  let shardsCollected = 0;
+  let strokeActive = false;
+  let cycleTimer = 0;
+  let padX = BOT_LAYOUT.padActive.x + BOT_LAYOUT.padActive.w * 0.25;
+  let padY = BOT_LAYOUT.padActive.y + BOT_LAYOUT.padActive.h * 0.35;
+  const maxSteps = Math.ceil((level.lengthUnits / TUNING.MIN_VX + 8) / TUNING.FIXED_DT);
+
+  for (let step = 0; step < maxSteps; step++) {
+    simTimeS += TUNING.FIXED_DT;
+    cycleTimer += TUNING.FIXED_DT;
+    const targetCameraY =
+      traveler.y < TUNING.CAMERA_VERTICAL_TRIGGER_Y
+        ? Math.max(TUNING.CAMERA_VERTICAL_MAX_UP_Y, traveler.y - TUNING.CAMERA_VERTICAL_TRIGGER_Y)
+        : 0;
+    cameraY +=
+      (targetCameraY - cameraY) * Math.min(1, TUNING.CAMERA_VERTICAL_SMOOTH_RATE * TUNING.FIXED_DT);
+    const padShiftY = cameraY;
+    const minMapY = TUNING.PAD_MAP_Y_MIN + padShiftY;
+    const maxMapY = TUNING.PAD_MAP_Y_MAX + padShiftY;
+
+    // Score candidate altitudes inside high sky [-320, +195] against visible threats
+    let bestY = preferredBandY;
+    let bestScore = -Infinity;
+    for (let candY = -320; candY <= 195; candY += 35) {
+      let minClear = 400;
+      for (let i = 0; i < hazards.length; i++) {
+        const h = hazards[i];
+        if (h.launchTriggerX !== undefined && !h.launched) continue;
+        const dx = h.x - traveler.x;
+        if (dx < -35 || dx > horizonAhead) continue;
+        const halfY = Math.max(h.width, h.height) * 0.55 + (h.oscAmp ?? 0) * 0.5;
+        const clearY = Math.abs(candY - h.y) - halfY;
+        const weight = dx < 280 ? 1.0 : 0.45;
+        const effClear = clearY / weight;
+        if (effClear < minClear) minClear = effClear;
+      }
+      const bandPenalty = Math.abs(candY - preferredBandY) * 0.14;
+      const score = Math.min(180, minClear) - bandPenalty;
+      if (score > bestScore) {
+        bestScore = score;
+        bestY = candY;
+      }
+    }
+    desiredYBuffer.push(bestY);
+    const laggedTargetY = desiredYBuffer[Math.max(0, desiredYBuffer.length - 1 - lagSteps)];
+
+    if (!strokeActive && (traveler.y > laggedTargetY + 12 || traveler.vy > -120) && simTimeS > 0.16) {
+      const startY = Math.min(maxMapY, Math.max(minMapY + 18, traveler.y + 24));
+      padX = BOT_LAYOUT.padActive.x + BOT_LAYOUT.padActive.w * 0.16;
+      padY =
+        BOT_LAYOUT.padActive.y +
+        Math.max(0, Math.min(1, (startY - minMapY) / BOT_LAYOUT.mapWorldH)) * BOT_LAYOUT.padActive.h;
+      const m0 = mapPadPointerToWorld(padX, padY, traveler.x, BOT_LAYOUT, cameraY);
+      ribbon.beginStroke({ x: m0.worldX, y: m0.worldY }, { x: padX, y: padY }, simTimeS * 1000);
+      strokeActive = true;
+      cycleTimer = 0;
+      strokesCreated++;
+    } else if (strokeActive) {
+      const frac = Math.min(1, cycleTimer / 0.28);
+      padX = BOT_LAYOUT.padActive.x + BOT_LAYOUT.padActive.w * (0.16 + 0.58 * frac);
+      const seatY = Math.min(maxMapY, Math.max(minMapY + 10, laggedTargetY + 24));
+      padY =
+        BOT_LAYOUT.padActive.y +
+        Math.max(0, Math.min(1, (seatY - minMapY) / BOT_LAYOUT.mapWorldH)) * BOT_LAYOUT.padActive.h;
+      const m = mapPadPointerToWorld(padX, padY, traveler.x, BOT_LAYOUT, cameraY);
+      const whipVy = traveler.y > laggedTargetY + 25 ? -440 : 0;
+      const added = ribbon.addPoint({ x: m.worldX, y: m.worldY }, { x: padX, y: padY }, traveler, whipVy);
       segmentsCreated += added.length;
       if (cycleTimer >= 0.30) {
         ribbon.endStroke();

@@ -409,6 +409,29 @@ export function stepPhysics(
     if (h.launchTriggerX !== undefined && !h.launched) {
       if (traveler.x >= h.launchTriggerX) {
         h.launched = true;
+        if (h.trackHighSky) {
+          if (traveler.y < TUNING.HIGH_SKY_TRACK_Y) {
+            const targetY = Math.max(
+              -420,
+              Math.min(TUNING.HIGH_SKY_TRACK_Y - 12, traveler.y + (h.trackYOffset ?? 0)),
+            );
+            h.y = targetY;
+            h.baseY = targetY;
+            const rightEdgeDist = TUNING.WORLD_WIDTH - TUNING.TRAVELER_VIEWPORT_X;
+            const closingSpeed = Math.max(120, Math.abs(traveler.vx) + Math.abs(h.vx));
+            h.x =
+              traveler.x +
+              rightEdgeDist +
+              h.width * 0.5 +
+              closingSpeed * TUNING.TELEGRAPH_LEAD_S;
+          } else {
+            // Player is in main sky — retire hunter harmlessly behind camera
+            h.x = -2000;
+            h.y = -2000;
+            h.baseY = -2000;
+            h.vx = 0;
+          }
+        }
       } else {
         continue;
       }

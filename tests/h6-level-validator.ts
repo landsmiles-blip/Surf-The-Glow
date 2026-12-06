@@ -34,10 +34,52 @@ import {
 import { createBonusRift, createLevel, createProceduralLevel } from '../src/physics/levels.ts';
 import { BONUS_RIFT_PALETTE, REALMS, TUNING } from '../src/tuning.ts';
 import {
+  runActiveHighSkyCheeseBotTrial,
   runCeilingCheeseBotTrial,
   runNoisyBotTrial,
   runPortalAltitudeSweepTest,
 } from './noisy-bot.ts';
+
+function hexHueDeg(hex: string): number {
+  const clean = hex.startsWith('#') ? hex.slice(1) : hex;
+  const r = parseInt(clean.slice(0, 2), 16) / 255;
+  const g = parseInt(clean.slice(2, 4), 16) / 255;
+  const b = parseInt(clean.slice(4, 6), 16) / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  if (max === min) return 0;
+  const d = max - min;
+  let h = 0;
+  if (max === r) h = (g - b) / d + (g < b ? 6 : 0);
+  else if (max === g) h = (b - r) / d + 2;
+  else h = (r - g) / d + 4;
+  return h * 60;
+}
+
+function circularHueDiff(aDeg: number, bDeg: number): number {
+  const diff = Math.abs(aDeg - bDeg) % 360;
+  return diff > 180 ? 360 - diff : diff;
+}
+
+function computeMeanNsim(level: ReturnType<typeof createLevel>): number {
+  const mainHazards = level.hazards.filter((h) => !h.highAltitude);
+  if (mainHazards.length === 0) return 0;
+  const startX = Math.min(...mainHazards.map((h) => h.meetX ?? h.x));
+  const endX = Math.max(startX + 1, level.lengthUnits - TUNING.WORLD_WIDTH - 240);
+  let total = 0;
+  let frames = 0;
+  for (let wx = startX - 120; wx <= endX; wx += 80) {
+    const wxEnd = wx + TUNING.WORLD_WIDTH;
+    let vis = 0;
+    for (const h of mainHazards) {
+      const hx = h.meetX ?? h.x;
+      if (hx + h.width * 0.5 >= wx && hx - h.width * 0.5 <= wxEnd) vis++;
+    }
+    total += vis;
+    frames++;
+  }
+  return frames > 0 ? total / frames : 0;
+}
 
 interface LevelValidationRow {
   levelNumber: number;
@@ -46,6 +88,7 @@ interface LevelValidationRow {
   stage: number;
   lengthM: number;
   hazardCount: number;
+  meanNsim: number;
   signatureSetPieceCount: number;
   maxHazardFootprintU: number;
   lanternCount: number;
@@ -127,6 +170,29 @@ const contrastRows = [...REALMS, BONUS_RIFT_PALETTE].map((r) => {
 });
 const contrastAllPassed = contrastRows.every((r) => r.passed);
 
+// 1b. Verify D021 Interleaved Realm Hue Jumps (>= 60 deg consecutive), Distinct Material, & Red Telegraphs
+const realmTransitionRows = REALMS.map((r, i) => {
+  const next = REALMS[(i + 1) % REALMS.length];
+  const hueA = hexHueDeg(r.bgMid1);
+  const hueB = hexHueDeg(next.bgMid1);
+  const deltaHue = Number(circularHueDiff(hueA, hueB).toFixed(1));
+  const materialChanged = r.hazardMaterial !== next.hazardMaterial;
+  const redTelegraph = r.telegraphColor.toUpperCase() === '#FF4E5B';
+  return {
+    fromLevel: r.levelId,
+    toLevel: next.levelId,
+    fromName: r.name,
+    toName: next.name,
+    deltaHue,
+    materialChanged,
+    redTelegraph,
+    passed: deltaHue >= 60 && materialChanged && redTelegraph,
+  };
+});
+const interleavedThemesPassed =
+  realmTransitionRows.every((row) => row.passed) &&
+  BONUS_RIFT_PALETTE.telegraphColor.toUpperCase() === '#FF4E5B';
+
 // 2. Handcrafted Levels 1–20: Compute D(L) + Open-Sky + Compact Footprints + 200-trial noisy-bot
 const TRIALS_PER_LEVEL = 200;
 const levelRows: LevelValidationRow[] = [];
@@ -136,6 +202,7 @@ for (let L = 1; L <= TUNING.HANDCRAFTED_LEVEL_COUNT; L++) {
   const baseLvl = createLevel(L);
   const m = computeLevelDifficulty(baseLvl);
   metricsByLevel.push(m);
+  const meanNsim = Number(computeMeanNsim(baseLvl).toFixed(2));
 
   const maxHazardFootprintU = baseLvl.hazards.reduce(
     (mx, h) => Math.max(mx, h.width, h.height),
@@ -188,13 +255,14 @@ for (let L = 1; L <= TUNING.HANDCRAFTED_LEVEL_COUNT; L++) {
   const runwayOk = m.firstHazardEdgeM >= minRunwayReq;
   const lanternOk = L === 1 ? lanternCount >= 1 : lanternCount === 2;
   const shardClearOk = minShardClearanceU >= 56;
+  const nSimOk = L === 1 || meanNsim >= 2.0;
   const noChurnWall =
     earlyDeathUnder5sPct <= 10.0 &&
     maxSingleHazardRunKillPct <= 25.0 &&
     (m.stage < 3 || maxSingleHazardDeathSharePct <= 40.0);
 
   const d017Passed =
-    openSkyOk && sigCountOk && compactOk && runwayOk && lanternOk && shardClearOk && noChurnWall;
+    openSkyOk && sigCountOk && compactOk && runwayOk && lanternOk && shardClearOk && nSimOk && noChurnWall;
   const realm = REALMS[L - 1];
 
   levelRows.push({
@@ -204,6 +272,7 @@ for (let L = 1; L <= TUNING.HANDCRAFTED_LEVEL_COUNT; L++) {
     stage: m.stage,
     lengthM: m.lengthM,
     hazardCount: m.hazardCount,
+    meanNsim,
     signatureSetPieceCount: m.signatureSetPieceCount,
     maxHazardFootprintU: Number(maxHazardFootprintU.toFixed(1)),
     lanternCount,
@@ -337,21 +406,34 @@ for (let i = 0; i < PROCEDURAL_SEEDS; i++) {
 }
 const proceduralPassed = proceduralRows.every((p) => p.passed);
 
-// 5. Adversarial Stratosphere Ceiling-Cheese Stress Check (must be 0.0%)
-const cheeseLevels = [2, 5, 9, 11, 13, 17, 20];
+// 5. Adversarial Stratosphere & Active High-Sky Anti-Cheese Stress Checks (static 0.0%, active <= 5.0%)
+const cheeseLevels = [2, 3, 5, 7, 9, 13, 17, 20];
 const cheeseResults = cheeseLevels.map((L) => {
-  let passes = 0;
+  let staticPasses = 0;
   for (let t = 0; t < 20; t++) {
     if (runCeilingCheeseBotTrial(createLevel(L), (L * 997 + t * 31) >>> 0).passed) {
-      passes++;
+      staticPasses++;
     }
   }
-  return { levelNumber: L, cheesePassPct: Number(((passes / 20) * 100).toFixed(1)) };
+  let activePasses = 0;
+  for (let t = 0; t < 40; t++) {
+    if (runActiveHighSkyCheeseBotTrial(createLevel(L), (L * 4099 + t * 131) >>> 0).passed) {
+      activePasses++;
+    }
+  }
+  return {
+    levelNumber: L,
+    cheesePassPct: Number(((staticPasses / 20) * 100).toFixed(1)),
+    activeHighSkyPassPct: Number(((activePasses / 40) * 100).toFixed(1)),
+  };
 });
 const meanCheesePassPct = Number(
   (cheeseResults.reduce((s, r) => s + r.cheesePassPct, 0) / cheeseResults.length).toFixed(1),
 );
-const antiCheesePassed = meanCheesePassPct === 0.0;
+const meanActiveHighSkyCheesePct = Number(
+  (cheeseResults.reduce((s, r) => s + r.activeHighSkyPassPct, 0) / cheeseResults.length).toFixed(1),
+);
+const antiCheesePassed = meanCheesePassPct === 0.0 && meanActiveHighSkyCheesePct <= 5.0;
 
 // 6. Unmissable Full-Height Light Curtain Altitude Sweep (0% portal-miss across [-1180u .. +975u])
 const portalSweep = runPortalAltitudeSweepTest(createLevel(1));
@@ -382,6 +464,7 @@ const swoopingVertArcsOk = meanVertDeltaL2ToL20 >= 0.15;
 
 const passed =
   contrastAllPassed &&
+  interleavedThemesPassed &&
   sawtoothPassed &&
   allLevelsClearance &&
   allLevelsAntiCheat &&
@@ -439,7 +522,12 @@ const report = {
     ),
     maxEarlyDeathUnder5sPct: Math.max(...levelRows.map((r) => r.earlyDeathUnder5sPct)),
     maxSingleHazardRunKillPct: Math.max(...levelRows.map((r) => r.maxSingleHazardRunKillPct)),
+    minMeanNsimL2Plus: Math.min(...levelRows.filter((r) => r.levelNumber >= 2).map((r) => r.meanNsim)),
+    maxMeanNsimL2Plus: Math.max(...levelRows.filter((r) => r.levelNumber >= 2).map((r) => r.meanNsim)),
+    minAdjacentHueJumpDeg: Math.min(...realmTransitionRows.slice(0, 19).map((r) => r.deltaHue)),
+    interleavedThemesPassed,
     meanCheesePassPct,
+    meanActiveHighSkyCheesePct,
     portalAltitudesTested: portalSweep.tested,
     portalMissCount: portalSweep.misses,
     bonusRiftShardCount: bonusLvl.shards.length,
@@ -463,6 +551,7 @@ const report = {
     portalZeroMissPassed,
   },
   sawtoothChecks,
+  realmTransitionRows,
   cheeseResults,
   levels: levelRows,
   contrastRows,
@@ -481,7 +570,7 @@ console.log('=== Levels 1-20 D(L), Open-Sky, Runway & Re-Calibrated Bot ===');
 for (const r of levelRows) {
   console.log(
     `L${String(r.levelNumber).padStart(2)} [${r.realmName.padEnd(16)}] D${r.dimensionId}S${r.stage} ${r.lengthM}m ` +
-      `sky=${r.minFrameOpenSkyPct}%/${r.levelOpenSkyPct}% max=${r.maxHazardFootprintU}u run=${r.firstHazardEdgeM}m sig=${r.signatureSetPieceCount} lan=${r.lanternCount} ` +
+      `nsim=${r.meanNsim.toFixed(2)} sky=${r.minFrameOpenSkyPct}%/${r.levelOpenSkyPct}% max=${r.maxHazardFootprintU}u run=${r.firstHazardEdgeM}m sig=${r.signatureSetPieceCount} lan=${r.lanternCount} ` +
       `gap=${r.minGapU}u(${r.minClearanceRatio}x) D=${r.D.toFixed(4)} ` +
       `bot=${r.botPassRatePct.toFixed(1)}%[t:${r.targetBand[0]}-${r.targetBand[1]}] ` +
       `<5s=${r.earlyDeathUnder5sPct}% top=${r.maxSingleHazardRunKillPct}%run(${r.maxSingleHazardDeathSharePct}%death:${r.topKillerId ?? 'none'}) ` +
@@ -490,6 +579,9 @@ for (const r of levelRows) {
 }
 if (!passed) {
   console.error("H6' FAILED");
+  if (!interleavedThemesPassed) {
+    console.error('Interleaved theme fail:', realmTransitionRows.filter((x) => !x.passed));
+  }
   for (const c of sawtoothChecks.filter((s) => !s.passed)) {
     console.error('Sawtooth fail:', c);
   }
