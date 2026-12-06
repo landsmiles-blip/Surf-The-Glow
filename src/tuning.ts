@@ -99,11 +99,11 @@ export const TUNING = {
   MAX_FRAME_DT: 0.05,
   TRAVELER_RADIUS: 17,
   RIBBON_RADIUS: 3.5,
-  BASE_VX: 455, // 455 / 625 = 0.728 screen-widths/sec (~524 px/s on 720px display)
-  LAUNCH_START_VX: 330,
-  LAUNCH_RAMP_DURATION_S: 1.0, // Crisp 1.0s ramp 330 -> 455 u/s after first touch
-  MIN_VX: 375,
-  MAX_VX: 620,
+  BASE_VX: 485, // 485 / 625 = 0.776 screen-widths/sec (~558.7 px/s on 720px display — D020)
+  LAUNCH_START_VX: 355,
+  LAUNCH_RAMP_DURATION_S: 1.0, // Crisp 1.0s ramp 355 -> 485 u/s after first touch
+  MIN_VX: 400,
+  MAX_VX: 660,
   VX_CRUISE_STIFFNESS: 2.1, // Brisk recovery back to cruise below 455 u/s
   VX_SURGE_DECAY_STIFFNESS: 0.55, // Gentle bleed above 455 u/s so downhill rushes linger
   GRAVITY: 720, // Crisp athletic throw-and-catch arcs at 455 u/s horizontal velocity
@@ -149,8 +149,8 @@ export const TUNING = {
   LANTERN_RADIUS_U: 20, // Crystal Lantern glowing silhouette radius
   LANTERN_PICKUP_RADIUS_U: 48, // Touch/rescue pickup radius for Crystal Lanterns
   WISP_BONUS_SHARDS: 5, // Bonus shards awarded per rescued Firefly Wisp companion
-  COMPACT_HAZARD_MIN_U: 68, // Distinct visible obstacle silhouettes (D019)
-  COMPACT_HAZARD_MAX_U: 112, // Bold geometric readability while maintaining >= 85% open sky
+  COMPACT_HAZARD_MIN_U: 58, // Compact visible obstacle silhouettes (D020)
+  COMPACT_HAZARD_MAX_U: 86, // Hard cap <= 86u (~2.53x ball diameter) while maintaining >= 85% open sky (D020)
 
   // Difficulty Formula D(L) & Open-Sky Constants (Locked D014–D019)
   HANDCRAFTED_LEVEL_COUNT: 20,
