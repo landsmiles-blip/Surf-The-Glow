@@ -43,7 +43,7 @@ function makeHarmonicDriveCurve(drive = 3.4, samples = 1025): Float32Array<Array
   const curve = new Float32Array(new ArrayBuffer(samples * 4));
   for (let i = 0; i < samples; i++) {
     const x = (i * 2) / (samples - 1) - 1;
-    // Slight even-order asymmetry + tanh saturation yields rich 2nd & 3rd harmonics (180-270 Hz phone punch)
+    // Even-order asymmetry + tanh saturation for warm phone-audible crash punch
     curve[i] = Math.tanh((x + 0.14 * x * x) * drive);
   }
   return curve;
@@ -57,11 +57,6 @@ function setParamRate(param: AudioParam, rate: AutomationRate): void {
   }
 }
 
-/**
- * Create a zero-trig, mono-safe stereo pan bus using a shared ChannelMergerNode(2).
- * Avoids StereoPannerNode trigonometric per-quantum overhead while maintaining exact
- * mono-sum unity gain (L + R = 1.0) on phone speakers and lush width on headphones.
- */
 function createStereoFeed(
   ctx: BaseAudioContext,
   merger: ChannelMergerNode,
@@ -136,24 +131,17 @@ function createPinkNoiseBuffer(ctx: BaseAudioContext, durationS: number): AudioB
   return buffer;
 }
 
-// Melodic pulse patterns & crescendo motifs now live in Single Source of Truth (src/tuning.ts)
-
 /**
- * Cushion Acoustic Web Audio Engine + D012 Escalating Dynamic Melodic Pulse (118–124 BPM).
- * 100% procedural, zero external files, zero per-note/per-contact AudioNode allocation.
- * - Warm, non-harsh driving melodic pulse (every melodic layer warm low-pass filtered + stereo room bloom).
- * - Dynamically layers intensity across 0m -> 600m:
- *     0–150m: Warm driving chord pad + rolling sub-bass + pillowy kick
- *   150–300m: Silky offbeat shaker + warm brushed clap/snare + melodic 8th pulse
- *   300–450m: Full flowing 16th-note stereo filtered arpeggio bloom
- *   450–600m: Soaring celestial harmonic crescendo approaching the Dimensional Portal
- * - Preserves all SFX: cushioned marimba plucks, shard chimes, milestone chimes, and ~1.0s stereo crash echo w/ 80ms duck.
+ * D019 Hybrid Audio Engine:
+ * - Warm evolving original `.mp3` music stems (`stem_ocean`, `stem_twilight`, `stem_aurora`)
+ *   streamed via a single lightweight looping `AudioBufferSourceNode` (~800 Hz warmth, 0% Content ID risk, < 0.15x RT).
+ * - Crisp, low-latency procedural Web Audio SFX (pooled marimba plucks, velvet drawing shimmer,
+ *   shard chimes, milestone chimes, portal bloom, and ~1.0s stereo crash echo with 80ms duck).
  */
 export class CushionAudioEngine {
   private ctx: BaseAudioContext | null = null;
   private isOffline = false;
-  private grooveBus: GainNode | null = null;
-  private melodyBus: GainNode | null = null;
+  private musicBus: GainNode | null = null;
   private musicWarmLp: BiquadFilterNode | null = null;
   private sfxBus: GainNode | null = null;
   private sfxLeftBus: GainNode | null = null;
@@ -161,34 +149,22 @@ export class CushionAudioEngine {
   private masterGain: GainNode | null = null;
   private harmonicShaperCurve = makeHarmonicDriveCurve(3.4);
 
+  // Offline-rendered stereo music stem cache + single active looping node (D019)
+  private stemBuffers = new Map<string, AudioBuffer>();
+  private stemLoading = new Set<string>();
+  private activeStemUrl: string | null = null;
+  private activeStemSource: AudioBufferSourceNode | null = null;
+  private activeStemGain: GainNode | null = null;
+
   private pinkBuffer: AudioBuffer | null = null;
   private pinkNoiseSource: AudioBufferSourceNode | null = null;
   private shimmerGain: GainNode | null = null;
   private shimmerFilter: BiquadFilterNode | null = null;
 
-  // D012 Dynamic Escalating Melodic Pulse Voices (100% pre-allocated zero-GC!)
-  private padOscs: OscillatorNode[] = [];
-  private bassOsc: OscillatorNode | null = null;
-  private bassGain: GainNode | null = null;
-  private arpOsc: OscillatorNode | null = null;
-  private arpGain: GainNode | null = null;
-  private leadOsc: OscillatorNode | null = null;
-  private leadGain: GainNode | null = null;
-
-  private kickOsc: OscillatorNode | null = null;
-  private kickGain: GainNode | null = null;
-  private clapGain: GainNode | null = null;
-  private shakerGain: GainNode | null = null;
-  private musicSpaceNodes: AudioNode[] = [];
-
-  private seqTimer: ReturnType<typeof setInterval> | null = null;
-  private seqStep = 0;
-  private nextStepTimeS = 0;
-  private padChordIdx = 0;
   private musicMode: MusicMode = 'ready';
-  private progressNorm = 0; // 0..1 (0m -> 600m dynamic escalation!)
+  private progressNorm = 0;
 
-  // Pre-allocated zero-GC SFX voice pools (C3.2, §3.5)
+  // Pre-allocated zero-GC SFX voice pools (C3.2)
   private pluckPool: PooledPluckVoice[] = [];
   private shardVoice: PooledShardVoice | null = null;
   private crashEchoIn: GainNode | null = null;
@@ -213,6 +189,12 @@ export class CushionAudioEngine {
     return getDimensionAudioSpec(this.dimensionId, this.isBonusRift);
   }
 
+  private getStemUrl(id: DimensionId, isBonusRift: boolean): string {
+    if (isBonusRift || id === 1) return './audio/stem_ocean.mp3';
+    if (id === 2 || id === 3) return './audio/stem_twilight.mp3';
+    return './audio/stem_aurora.mp3';
+  }
+
   constructor(initialAudioEnabled = true, externalCtx?: BaseAudioContext) {
     this.audioEnabled = initialAudioEnabled;
     if (externalCtx) {
@@ -233,51 +215,34 @@ export class CushionAudioEngine {
     return this.ctx ? this.ctx.state : 'uninitialized';
   }
 
-  setDimension(id: DimensionId, atTime?: number, isBonusRift = false): void {
+  setDimension(id: DimensionId, _atTime?: number, isBonusRift = false): void {
     const changed = this.dimensionId !== id || this.isBonusRift !== isBonusRift;
     this.dimensionId = id;
     this.isBonusRift = isBonusRift;
     this.scaleStep = 0;
     this.surfApexStep = 0;
-    if (changed) {
-      this.padChordIdx = 0;
-      this.seqStep = 0;
+    if (!this.isOffline && this.ctx && (changed || !this.activeStemSource)) {
+      void this.ensureStemPlaying(this.getStemUrl(id, isBonusRift));
     }
-    this.updatePadChord(atTime);
   }
 
-  /**
-   * Feed normalized level distance (0..1 for 0m -> 600m) so the 118-124 BPM melodic pulse
-   * smoothly opens its warm analog filter and layers driving percussion/arps into the Portal!
-   */
   setProgress(progress01: number, atTime?: number): void {
     const clamped = Math.max(0, Math.min(1, progress01));
     this.progressNorm = clamped;
     if (!this.ctx || !this.musicWarmLp) return;
     const t = atTime ?? this.ctx.currentTime;
-    // Smooth non-harsh warmth opening: 1450 Hz at 0m -> 2250 Hz approaching 600m Portal
-    const cutoffHz = 1450 + clamped * 800;
+    // Gently open stem filter across run progress while preserving warmth
+    const cutoffHz = 1450 + clamped * 2350;
     this.musicWarmLp.frequency.setTargetAtTime(cutoffHz, t, 0.25);
   }
 
-  /**
-   * Dynamically adapt music mix to gameplay phase:
-   * - 'ready': warm stereo pad + subtle inviting pulse
-   * - 'playing': full 118-124 BPM escalating melodic pulse
-   * - 'dead': groove ducks over 80ms so the echoing crystalline crash tail shines cleanly
-   */
   setMusicMode(mode: MusicMode, atTime?: number): void {
     this.musicMode = mode;
-    if (!this.ctx || !this.grooveBus || !this.melodyBus) return;
+    if (!this.ctx || !this.musicBus) return;
     const t = atTime ?? this.ctx.currentTime;
-    const grooveTarget = mode === 'playing' ? 1.0 : mode === 'ready' ? 0.22 : 0.0;
-    const melodyTarget = mode === 'dead' ? 0.28 : 1.0;
-
-    this.grooveBus.gain.cancelScheduledValues(t);
-    this.grooveBus.gain.setTargetAtTime(grooveTarget, t, mode === 'dead' ? 0.024 : 0.14);
-
-    this.melodyBus.gain.cancelScheduledValues(t);
-    this.melodyBus.gain.setTargetAtTime(melodyTarget, t, mode === 'dead' ? 0.055 : 0.18);
+    const target = mode === 'playing' ? 0.95 : mode === 'ready' ? 0.45 : 0.22;
+    this.musicBus.gain.cancelScheduledValues(t);
+    this.musicBus.gain.setTargetAtTime(target, t, mode === 'dead' ? 0.045 : 0.16);
   }
 
   setPlatformAudioEnabled(enabled: boolean): void {
@@ -303,8 +268,104 @@ export class CushionAudioEngine {
       this.buildGraph(this.ctx);
       this.setMusicMode(this.musicMode);
       this.setProgress(this.progressNorm);
+      void this.ensureStemPlaying(this.getStemUrl(this.dimensionId, this.isBonusRift));
     }
     this.syncPlaybackState();
+  }
+
+  /** Start a pre-decoded AudioBuffer stem (also used cleanly by H4′ offline test). */
+  startOfflineStemBuffer(buf: AudioBuffer, atTime = 0): void {
+    if (!this.ctx || !this.musicWarmLp) return;
+    this.stopActiveStem(atTime);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(1.0, atTime);
+    gain.connect(this.musicWarmLp);
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+    src.loopStart = Math.min(0.08, buf.duration * 0.1);
+    src.loopEnd = Math.max(src.loopStart + 1, buf.duration - 0.08);
+    src.connect(gain);
+    src.start(atTime, src.loopStart);
+
+    this.activeStemSource = src;
+    this.activeStemGain = gain;
+  }
+
+  private stopActiveStem(atTime: number): void {
+    const oldSrc = this.activeStemSource;
+    const oldGain = this.activeStemGain;
+    this.activeStemSource = null;
+    this.activeStemGain = null;
+    if (oldGain && this.ctx) {
+      oldGain.gain.cancelScheduledValues(atTime);
+      oldGain.gain.setTargetAtTime(0, atTime, 0.09);
+      if (oldSrc) {
+        try {
+          oldSrc.stop(atTime + 0.36);
+        } catch {
+          // Already stopped
+        }
+      }
+    } else if (oldSrc) {
+      this.stopSafely(oldSrc);
+    }
+  }
+
+  private async ensureStemPlaying(url: string): Promise<void> {
+    if (!this.ctx || !this.musicWarmLp || this.isOffline) return;
+    if (this.activeStemUrl === url && this.activeStemSource) return;
+
+    const cached = this.stemBuffers.get(url);
+    if (cached) {
+      this.startCachedStem(url, cached);
+      return;
+    }
+    if (this.stemLoading.has(url) || typeof fetch === 'undefined') return;
+
+    this.stemLoading.add(url);
+    try {
+      const resp = await fetch(url);
+      if (!resp.ok) return;
+      const arr = await resp.arrayBuffer();
+      if (!this.ctx) return;
+      const decoded = await this.ctx.decodeAudioData(arr);
+      this.stemBuffers.set(url, decoded);
+      const currentTargetUrl = this.getStemUrl(this.dimensionId, this.isBonusRift);
+      if (currentTargetUrl === url && this.ctx && this.musicWarmLp) {
+        this.startCachedStem(url, decoded);
+      }
+    } catch {
+      // Graceful silence fallback if offline stem fetch/decode is unavailable
+    } finally {
+      this.stemLoading.delete(url);
+    }
+  }
+
+  private startCachedStem(url: string, buf: AudioBuffer): void {
+    if (!this.ctx || !this.musicWarmLp) return;
+    if (this.activeStemUrl === url && this.activeStemSource) return;
+    const now = this.ctx.currentTime;
+    this.stopActiveStem(now);
+
+    const stemGain = this.ctx.createGain();
+    stemGain.gain.setValueAtTime(0.0001, now);
+    stemGain.gain.linearRampToValueAtTime(1.0, now + 0.35);
+    stemGain.connect(this.musicWarmLp);
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+    const loopStart = Math.min(0.08, buf.duration * 0.1);
+    src.loopStart = loopStart;
+    src.loopEnd = Math.max(loopStart + 1, buf.duration - 0.08);
+    src.connect(stemGain);
+    src.start(now, loopStart);
+
+    this.activeStemUrl = url;
+    this.activeStemSource = src;
+    this.activeStemGain = stemGain;
   }
 
   private syncPlaybackState(): void {
@@ -314,8 +375,8 @@ export class CushionAudioEngine {
       if (liveCtx.state === 'suspended') {
         void liveCtx.resume().catch(() => {});
       }
-      if (this.nextStepTimeS < liveCtx.currentTime - 0.1) {
-        this.nextStepTimeS = liveCtx.currentTime + 0.04;
+      if (!this.activeStemSource) {
+        void this.ensureStemPlaying(this.getStemUrl(this.dimensionId, this.isBonusRift));
       }
       if (this.masterGain) {
         const now = liveCtx.currentTime;
@@ -338,21 +399,19 @@ export class CushionAudioEngine {
     const now = ctx.currentTime;
 
     const musicBus = ctx.createGain();
-    musicBus.gain.setValueAtTime(0.56, now);
+    musicBus.gain.setValueAtTime(this.isOffline ? 0.95 : 0.45, now);
     setParamRate(musicBus.gain, 'k-rate');
 
-    const melodyBus = ctx.createGain();
-    melodyBus.gain.setValueAtTime(1.0, now);
-    setParamRate(melodyBus.gain, 'k-rate');
-    melodyBus.connect(musicBus);
-
-    const grooveBus = ctx.createGain();
-    grooveBus.gain.setValueAtTime(this.isOffline ? 1.0 : 0.22, now);
-    setParamRate(grooveBus.gain, 'k-rate');
-    grooveBus.connect(musicBus);
+    const musicWarmLp = ctx.createBiquadFilter();
+    musicWarmLp.type = 'lowpass';
+    musicWarmLp.frequency.setValueAtTime(1450, now);
+    musicWarmLp.Q.setValueAtTime(0.65, now);
+    setParamRate(musicWarmLp.frequency, 'k-rate');
+    setParamRate(musicWarmLp.Q, 'k-rate');
+    musicWarmLp.connect(musicBus);
 
     const sfxBus = ctx.createGain();
-    sfxBus.gain.setValueAtTime(0.82, now);
+    sfxBus.gain.setValueAtTime(0.86, now);
     setParamRate(sfxBus.gain, 'k-rate');
 
     const masterGain = ctx.createGain();
@@ -369,7 +428,7 @@ export class CushionAudioEngine {
     compressor.attack.setValueAtTime(TUNING.AUDIO_COMP_ATTACK_S, now);
     compressor.release.setValueAtTime(TUNING.AUDIO_COMP_RELEASE_S, now);
 
-    // Hard master ceiling (0.86 ~ -1.31 dBFS) guarantees <= -1.0 dBFS after 4x FIR reconstruction (C3.1)
+    // Hard master ceiling (0.86 ~ -1.31 dBFS) guarantees <= -1.0 dBFS with 4x oversampling
     const softClipper = ctx.createWaveShaper();
     softClipper.curve = makeSoftClipCurve(Math.min(0.86, TUNING.AUDIO_CLIP_CEILING));
     softClipper.oversample = '4x';
@@ -380,18 +439,17 @@ export class CushionAudioEngine {
     compressor.connect(softClipper);
     softClipper.connect(ctx.destination);
 
-    this.melodyBus = melodyBus;
-    this.grooveBus = grooveBus;
+    this.musicBus = musicBus;
+    this.musicWarmLp = musicWarmLp;
     this.sfxBus = sfxBus;
     this.masterGain = masterGain;
 
-    // Shared stereo matrix merger for sfxBus (zero StereoPannerNode trig math, mono-safe sum = 1.0)
+    // Shared stereo matrix merger for sfxBus (mono-safe sum = 1.0)
     const sfxMerger = ctx.createChannelMerger(2);
     sfxMerger.connect(sfxBus);
     this.sfxLeftBus = createStereoFeed(ctx, sfxMerger, 0.68, 0.32, now);
     this.sfxRightBus = createStereoFeed(ctx, sfxMerger, 0.32, 0.68, now);
 
-    // Custom PeriodicWaves baked once at boot (rich warm timbre, zero harsh aliasing)
     const pluckWave = ctx.createPeriodicWave(
       new Float32Array([0, 0, 0, 0]),
       new Float32Array([0, 1.0, 0.28, 0.06]),
@@ -400,24 +458,8 @@ export class CushionAudioEngine {
       new Float32Array([0, 0, 0, 0]),
       new Float32Array([0, 1.0, 0.4, 0.14]),
     );
-    const padWave = ctx.createPeriodicWave(
-      new Float32Array([0, 0, 0, 0, 0]),
-      new Float32Array([0, 0.3, 1.0, 0.24, 0.08]),
-    );
-    const bassWave = ctx.createPeriodicWave(
-      new Float32Array([0, 0, 0, 0]),
-      new Float32Array([0, 1.0, 0.42, 0.14]),
-    );
-    const arpWave = ctx.createPeriodicWave(
-      new Float32Array([0, 0, 0, 0]),
-      new Float32Array([0, 1.0, 0.34, 0.1]),
-    );
-    const leadWave = ctx.createPeriodicWave(
-      new Float32Array([0, 0, 0, 0]),
-      new Float32Array([0, 1.0, 0.22, 0.06]),
-    );
 
-    // Pre-generate 2s crossfaded pink-noise buffer once (C3.4) with 1 shared looping source
+    // Pre-generate 2s crossfaded pink-noise buffer once (C3.4) with 1 shared looping source for tactile brush shimmer
     this.pinkBuffer = createPinkNoiseBuffer(ctx, TUNING.AUDIO_PINK_NOISE_DURATION_S);
     const pinkNoiseSource = ctx.createBufferSource();
     pinkNoiseSource.buffer = this.pinkBuffer;
@@ -425,7 +467,6 @@ export class CushionAudioEngine {
     pinkNoiseSource.start(now);
     this.pinkNoiseSource = pinkNoiseSource;
 
-    // Tactile calligraphic silk brush shimmer (650 Hz -> 1650 Hz tracking stroke velocity)
     const shimmerFilter = ctx.createBiquadFilter();
     shimmerFilter.type = 'bandpass';
     shimmerFilter.frequency.setValueAtTime(650, now);
@@ -556,401 +597,6 @@ export class CushionAudioEngine {
     this.crashEchoIn = crashEchoIn;
     this.crashEchoDuckGain = crashEchoDuckGain;
     this.crashEchoNodes = echoNodes;
-
-    // =========================================================================
-    // D012 DYNAMIC 118–124 BPM ESCALATING MELODIC PULSE (Warm, Non-Harsh, Stereo)
-    // =========================================================================
-
-    // Shared warm analog LPF (opens 1450 Hz -> 2250 Hz across 0m..600m) + acyclic stereo room space
-    const musicWarmLp = ctx.createBiquadFilter();
-    musicWarmLp.type = 'lowpass';
-    musicWarmLp.frequency.setValueAtTime(1450, now);
-    musicWarmLp.Q.setValueAtTime(0.7, now);
-    musicWarmLp.channelCount = 1;
-    musicWarmLp.channelCountMode = 'explicit';
-    setParamRate(musicWarmLp.frequency, 'k-rate');
-    setParamRate(musicWarmLp.Q, 'k-rate');
-    this.musicWarmLp = musicWarmLp;
-
-    const musicDryMerger = ctx.createChannelMerger(2);
-    musicDryMerger.connect(melodyBus);
-    const musicLeft = createStereoFeed(ctx, musicDryMerger, 0.66, 0.34, now);
-    const musicRight = createStereoFeed(ctx, musicDryMerger, 0.34, 0.66, now);
-    musicWarmLp.connect(musicLeft);
-
-    const spaceLp = ctx.createBiquadFilter();
-    spaceLp.type = 'lowpass';
-    spaceLp.frequency.setValueAtTime(1150, now);
-    spaceLp.Q.setValueAtTime(0.6, now);
-    spaceLp.channelCount = 1;
-    spaceLp.channelCountMode = 'explicit';
-    setParamRate(spaceLp.frequency, 'k-rate');
-    musicWarmLp.connect(spaceLp);
-
-    const spaceDelayL = ctx.createDelay(0.5);
-    spaceDelayL.delayTime.setValueAtTime(0.19, now);
-    setParamRate(spaceDelayL.delayTime, 'k-rate');
-    spaceDelayL.channelCount = 1;
-    spaceDelayL.channelCountMode = 'explicit';
-
-    const spaceGainL = ctx.createGain();
-    spaceGainL.gain.setValueAtTime(0.36, now);
-    spaceGainL.channelCount = 1;
-    spaceGainL.channelCountMode = 'explicit';
-
-    const spaceDelayR = ctx.createDelay(0.5);
-    spaceDelayR.delayTime.setValueAtTime(0.285, now);
-    setParamRate(spaceDelayR.delayTime, 'k-rate');
-    spaceDelayR.channelCount = 1;
-    spaceDelayR.channelCountMode = 'explicit';
-
-    const spaceGainR = ctx.createGain();
-    spaceGainR.gain.setValueAtTime(0.26, now);
-    spaceGainR.channelCount = 1;
-    spaceGainR.channelCountMode = 'explicit';
-
-    spaceLp.connect(spaceDelayL);
-    spaceDelayL.connect(spaceGainL);
-    spaceGainL.connect(musicRight);
-
-    spaceDelayL.connect(spaceDelayR);
-    spaceDelayR.connect(spaceGainR);
-    spaceGainR.connect(musicLeft);
-
-    this.musicSpaceNodes = [
-      musicWarmLp,
-      musicDryMerger,
-      musicLeft,
-      musicRight,
-      spaceLp,
-      spaceDelayL,
-      spaceGainL,
-      spaceDelayR,
-      spaceGainR,
-    ];
-
-    // LAYER 1: Warm Stereo Breathing Chord Pad (3 voices through dedicated <= 850 Hz pad LPF)
-    const padLp = ctx.createBiquadFilter();
-    padLp.type = 'lowpass';
-    padLp.frequency.setValueAtTime(Math.min(780, TUNING.AUDIO_PAD_LOWPASS_HZ), now);
-    padLp.Q.setValueAtTime(0.75, now);
-    setParamRate(padLp.frequency, 'k-rate');
-
-    const padGain = ctx.createGain();
-    padGain.gain.setValueAtTime(0.0001, now);
-    padGain.gain.linearRampToValueAtTime(0.32, now + 0.5);
-    setParamRate(padGain.gain, 'k-rate');
-    padLp.connect(padGain);
-    padGain.connect(melodyBus);
-
-    const padMerger = ctx.createChannelMerger(2);
-    padMerger.connect(padLp);
-    const padL = createStereoFeed(ctx, padMerger, 0.68, 0.32, now);
-    const padR = createStereoFeed(ctx, padMerger, 0.32, 0.68, now);
-
-    const spec = this.getAudioSpec();
-    const chord = spec.padChordHz[0];
-    const detunes = [-6, 5, -3];
-
-    const padBusL = ctx.createGain();
-    padBusL.gain.setValueAtTime(0.13, now);
-    padBusL.channelCount = 1;
-    padBusL.channelCountMode = 'explicit';
-    padBusL.connect(padL);
-
-    const padBusR = ctx.createGain();
-    padBusR.gain.setValueAtTime(0.13, now);
-    padBusR.channelCount = 1;
-    padBusR.channelCountMode = 'explicit';
-    padBusR.connect(padR);
-
-    this.padOscs = [0, 1, 2].map((idx) => {
-      const osc = ctx.createOscillator();
-      osc.setPeriodicWave(padWave);
-      osc.frequency.setValueAtTime((chord[idx] ?? chord[0]) * 0.5, now);
-      osc.detune.setValueAtTime(detunes[idx] ?? 0, now);
-      setParamRate(osc.frequency, 'k-rate');
-      setParamRate(osc.detune, 'k-rate');
-      osc.connect(idx % 2 === 0 ? padBusL : padBusR);
-      osc.start(now);
-      return osc;
-    });
-
-    // LAYER 2: Warm Driving Rolling Pulse Bass (low-passed 520 Hz, centered, phone-audible!)
-    const bassLp = ctx.createBiquadFilter();
-    bassLp.type = 'lowpass';
-    bassLp.frequency.setValueAtTime(520, now);
-    bassLp.Q.setValueAtTime(0.75, now);
-    bassLp.channelCount = 1;
-    bassLp.channelCountMode = 'explicit';
-    setParamRate(bassLp.frequency, 'k-rate');
-
-    const bassOsc = ctx.createOscillator();
-    bassOsc.setPeriodicWave(bassWave);
-    bassOsc.frequency.setValueAtTime(chord[0] * 0.5, now);
-    setParamRate(bassOsc.frequency, 'k-rate');
-    const bassGain = ctx.createGain();
-    bassGain.gain.setValueAtTime(0, now);
-    bassGain.channelCount = 1;
-    bassGain.channelCountMode = 'explicit';
-    bassOsc.connect(bassLp);
-    bassLp.connect(bassGain);
-    bassGain.connect(grooveBus);
-    bassOsc.start(now);
-    this.bassOsc = bassOsc;
-    this.bassGain = bassGain;
-
-    // LAYER 3: Warm Filtered Melodic Pulse Arpeggio (blooms through warm LPF + stereo room space!)
-    const arpOsc = ctx.createOscillator();
-    arpOsc.setPeriodicWave(arpWave);
-    arpOsc.frequency.setValueAtTime(spec.scaleHz[0], now);
-    setParamRate(arpOsc.frequency, 'k-rate');
-    const arpGain = ctx.createGain();
-    arpGain.gain.setValueAtTime(0, now);
-    arpGain.channelCount = 1;
-    arpGain.channelCountMode = 'explicit';
-    arpOsc.connect(arpGain);
-    arpGain.connect(musicWarmLp);
-    arpOsc.start(now);
-    this.arpOsc = arpOsc;
-    this.arpGain = arpGain;
-
-    // LAYER 4: Stage-4 Portal Crescendo Celestial Motif (450m -> 600m)
-    const leadOsc = ctx.createOscillator();
-    leadOsc.setPeriodicWave(leadWave);
-    leadOsc.frequency.setValueAtTime(spec.scaleHz[4] * 2, now);
-    setParamRate(leadOsc.frequency, 'k-rate');
-    const leadGain = ctx.createGain();
-    leadGain.gain.setValueAtTime(0, now);
-    leadGain.channelCount = 1;
-    leadGain.channelCountMode = 'explicit';
-    leadOsc.connect(leadGain);
-    leadGain.connect(musicWarmLp);
-    leadOsc.start(now);
-    this.leadOsc = leadOsc;
-    this.leadGain = leadGain;
-
-    // LAYER 5: Pillowy Muffled Kick + Warm Brushed Clap + Silky Offbeat Shaker
-    const kickOsc = ctx.createOscillator();
-    kickOsc.type = 'sine';
-    kickOsc.frequency.setValueAtTime(48, now);
-    const kickGain = ctx.createGain();
-    kickGain.gain.setValueAtTime(0, now);
-    kickGain.channelCount = 1;
-    kickGain.channelCountMode = 'explicit';
-    kickOsc.connect(kickGain);
-    kickGain.connect(grooveBus);
-    kickOsc.start(now);
-    this.kickOsc = kickOsc;
-    this.kickGain = kickGain;
-
-    const clapBp = ctx.createBiquadFilter();
-    clapBp.type = 'bandpass';
-    clapBp.frequency.setValueAtTime(1450, now);
-    clapBp.Q.setValueAtTime(1.2, now);
-    clapBp.channelCount = 1;
-    clapBp.channelCountMode = 'explicit';
-    setParamRate(clapBp.frequency, 'k-rate');
-
-    const clapGain = ctx.createGain();
-    clapGain.gain.setValueAtTime(0, now);
-    clapGain.channelCount = 1;
-    clapGain.channelCountMode = 'explicit';
-
-    pinkNoiseSource.connect(clapBp);
-    clapBp.connect(clapGain);
-    clapGain.connect(grooveBus);
-    this.clapGain = clapGain;
-
-    const shakerHp = ctx.createBiquadFilter();
-    shakerHp.type = 'highpass';
-    shakerHp.frequency.setValueAtTime(5000, now);
-    shakerHp.Q.setValueAtTime(0.7, now);
-    shakerHp.channelCount = 1;
-    shakerHp.channelCountMode = 'explicit';
-    setParamRate(shakerHp.frequency, 'k-rate');
-
-    const shakerGain = ctx.createGain();
-    shakerGain.gain.setValueAtTime(0, now);
-    shakerGain.channelCount = 1;
-    shakerGain.channelCountMode = 'explicit';
-
-    pinkNoiseSource.connect(shakerHp);
-    shakerHp.connect(shakerGain);
-    shakerGain.connect(grooveBus);
-    this.shakerGain = shakerGain;
-
-    // Sample-accurate lookahead sequencer (118 BPM D1 / 124 BPM D2)
-    this.seqStep = 0;
-    this.nextStepTimeS = now + 0.05;
-    if (!this.isOffline && typeof setInterval !== 'undefined') {
-      this.seqTimer = setInterval(() => {
-        if (!this.ctx || !this.effectiveAudio) return;
-        const horizon = this.ctx.currentTime + 0.18;
-        if (this.nextStepTimeS < this.ctx.currentTime - 0.15) {
-          this.nextStepTimeS = this.ctx.currentTime + 0.03;
-        }
-        while (this.nextStepTimeS < horizon) {
-          this.scheduleMusicStep(this.seqStep, this.nextStepTimeS);
-          const bpm = this.getAudioSpec().musicBpm;
-          this.nextStepTimeS += 60 / bpm / 4;
-          this.seqStep = (this.seqStep + 1) % 64;
-        }
-      }, 65);
-    }
-  }
-
-  /**
-   * Schedule a single 16th-note step of the D012 Escalating Melodic Pulse (0m -> 600m).
-   * Zero per-step node allocation; all voices pre-allocated and softly filtered.
-   */
-  scheduleMusicStep(step: number, t: number): void {
-    if (!this.ctx) return;
-    const spec = this.getAudioSpec();
-    const stepDurS = 60 / spec.musicBpm / 4;
-    const barIdx = Math.floor(step / 16) % spec.padChordHz.length;
-    const stepInBar = step % 16;
-    const p = this.progressNorm;
-
-    if (stepInBar === 0) {
-      this.padChordIdx = barIdx;
-      this.updatePadChord(t);
-    }
-
-    const chord = spec.padChordHz[barIdx];
-
-    // 1. Pillowy 4-on-the-floor heartbeat kick (active from 0m, slightly punchier as distance climbs)
-    if (this.kickOsc && this.kickGain && stepInBar % 4 === 0) {
-      const kickAmp = 0.2 + p * 0.07;
-      this.kickOsc.frequency.cancelScheduledValues(t);
-      this.kickOsc.frequency.setValueAtTime(104, t);
-      this.kickOsc.frequency.exponentialRampToValueAtTime(45, t + 0.095);
-
-      this.kickGain.gain.cancelScheduledValues(t);
-      this.kickGain.gain.setValueAtTime(0, t);
-      this.kickGain.gain.linearRampToValueAtTime(kickAmp, t + 0.006);
-      this.kickGain.gain.linearRampToValueAtTime(kickAmp * 0.24, t + 0.075);
-      this.kickGain.gain.linearRampToValueAtTime(0, t + 0.16);
-    }
-
-    // 2. Warm Rolling Driving Sub-Bass (offbeat liquid sidechain pulse, intensifies smoothly 0m -> 600m)
-    const bassSteps = p >= 0.5
-      ? stepInBar === 0 || stepInBar === 2 || stepInBar === 3 || stepInBar === 6 || stepInBar === 8 || stepInBar === 10 || stepInBar === 11 || stepInBar === 14
-      : stepInBar === 2 || stepInBar === 6 || stepInBar === 10 || stepInBar === 14;
-    if (this.bassOsc && this.bassGain && bassSteps) {
-      const rootHz = chord[0] * 0.5;
-      const bassHz = stepInBar === 14 ? chord[1] * 0.5 : rootHz;
-      const amp = (stepInBar % 4 === 2 ? 0.19 : 0.13) * (0.82 + p * 0.25);
-      const len = stepDurS * 1.5;
-
-      this.bassOsc.frequency.cancelScheduledValues(t);
-      this.bassOsc.frequency.setValueAtTime(bassHz, t);
-
-      this.bassGain.gain.cancelScheduledValues(t);
-      this.bassGain.gain.setValueAtTime(0, t);
-      this.bassGain.gain.linearRampToValueAtTime(amp, t + 0.01);
-      this.bassGain.gain.linearRampToValueAtTime(amp * 0.45, t + len * 0.55);
-      this.bassGain.gain.linearRampToValueAtTime(0, t + len);
-    }
-
-    // 3. Stage 2+ (150m -> 600m): Warm brushed clap/snare on beats 2 & 4 + silky offbeat shaker
-    if (p >= 0.2 && this.clapGain && (stepInBar === 4 || stepInBar === 12)) {
-      const clapIntensity = Math.min(1, (p - 0.18) / 0.22);
-      const amp = 0.068 * clapIntensity;
-      this.clapGain.gain.cancelScheduledValues(t);
-      this.clapGain.gain.setValueAtTime(0, t);
-      this.clapGain.gain.linearRampToValueAtTime(amp, t + 0.008);
-      this.clapGain.gain.linearRampToValueAtTime(amp * 0.25, t + 0.055);
-      this.clapGain.gain.linearRampToValueAtTime(0, t + 0.11);
-    }
-
-    if (p >= 0.2 && this.shakerGain && (stepInBar % 4 === 2 || (p >= 0.65 && stepInBar % 2 === 1))) {
-      const shakeIntensity = Math.min(1, (p - 0.18) / 0.25);
-      const amp = (stepInBar % 4 === 2 ? 0.036 : 0.018) * shakeIntensity;
-      this.shakerGain.gain.cancelScheduledValues(t);
-      this.shakerGain.gain.setValueAtTime(0, t);
-      this.shakerGain.gain.linearRampToValueAtTime(amp, t + 0.005);
-      this.shakerGain.gain.linearRampToValueAtTime(0, t + 0.044);
-    }
-
-    // 4. Warm Filtered Melodic Pulse Arpeggio (0–150m subtle quarter pulse -> 150–300m 8ths -> 300–600m flowing 16ths!)
-    const fireArp =
-      p >= 0.5
-        ? true // Full flowing filtered 16th-note pulse (300m -> 600m!)
-        : p >= 0.22
-          ? stepInBar % 2 === 0 // Energetic 8th-note pulse (150m -> 300m)
-          : stepInBar % 4 === 0 || stepInBar === 10; // Inviting warm launch pulse (0m -> 150m)
-    if (fireArp && this.arpOsc && this.arpGain && this.musicMode !== 'dead') {
-      const arpPattern = spec.arpPattern;
-      const noteIdx = arpPattern[stepInBar % arpPattern.length];
-      if (noteIdx >= 0) {
-        const freq = spec.scaleHz[noteIdx % spec.scaleHz.length];
-        const stageGain = 0.055 + p * 0.065;
-        const amp = stepInBar % 4 === 0 ? stageGain : stageGain * 0.74;
-        const len = stepDurS * (p >= 0.5 ? 1.5 : 2.1);
-
-        this.arpOsc.frequency.cancelScheduledValues(t);
-        this.arpOsc.frequency.setValueAtTime(freq, t);
-
-        this.arpGain.gain.cancelScheduledValues(t);
-        this.arpGain.gain.setValueAtTime(0, t);
-        this.arpGain.gain.linearRampToValueAtTime(amp, t + 0.01);
-        this.arpGain.gain.linearRampToValueAtTime(amp * 0.32, t + len * 0.45);
-        this.arpGain.gain.linearRampToValueAtTime(0, t + len);
-      }
-    }
-
-    // 5. Stage 4 (450m -> 600m Portal Crescendo): Soaring celestial harmonic top-line!
-    if (p >= 0.72 && this.leadOsc && this.leadGain && this.musicMode === 'playing') {
-      const leadPattern = spec.crescendoMotif;
-      const leadIdx = leadPattern[step % leadPattern.length];
-      if (leadIdx >= 0) {
-        const lift = Math.min(1, (p - 0.7) / 0.22);
-        const freq = spec.scaleHz[leadIdx % spec.scaleHz.length] * 2;
-        const amp = 0.078 * lift;
-        const len = Math.min(0.42, stepDurS * 3.0);
-
-        this.leadOsc.frequency.cancelScheduledValues(t);
-        this.leadOsc.frequency.setValueAtTime(freq, t);
-
-        this.leadGain.gain.cancelScheduledValues(t);
-        this.leadGain.gain.setValueAtTime(0, t);
-        this.leadGain.gain.linearRampToValueAtTime(amp, t + 0.014);
-        this.leadGain.gain.linearRampToValueAtTime(amp * 0.36, t + len * 0.45);
-        this.leadGain.gain.linearRampToValueAtTime(0, t + len);
-      }
-    }
-  }
-
-  /** Pre-schedule the escalating 0m -> 600m soundtrack across [startS, endS) for H4′ testing. */
-  scheduleOfflineMusicRange(startS: number, endS: number): void {
-    let t = startS;
-    let step = 0;
-    const span = Math.max(0.1, endS - startS);
-    while (t < endS - 0.15) {
-      const p = Math.max(0, Math.min(1, (t - startS) / span));
-      this.setProgress(p, t);
-      this.scheduleMusicStep(step, t);
-      const bpm = this.getAudioSpec().musicBpm;
-      t += 60 / bpm / 4;
-      step = (step + 1) % 64;
-    }
-  }
-
-  private updatePadChord(atTime?: number): void {
-    if (!this.ctx || this.padOscs.length === 0) return;
-    const t = atTime ?? this.ctx.currentTime;
-    const spec = this.getAudioSpec();
-    const chord = spec.padChordHz[this.padChordIdx % spec.padChordHz.length];
-    if (t <= 0.001) {
-      for (let idx = 0; idx < this.padOscs.length; idx++) {
-        this.padOscs[idx].frequency.setValueAtTime((chord[idx] ?? chord[0]) * 0.5, t);
-      }
-      return;
-    }
-    for (let idx = 0; idx < this.padOscs.length; idx++) {
-      this.padOscs[idx].frequency.setTargetAtTime((chord[idx] ?? chord[0]) * 0.5, t, 0.28);
-    }
   }
 
   /** Modulate tactile calligraphic silk shimmer while drawing (0 = silent, 1 = fast stroke). */
@@ -1079,10 +725,6 @@ export class CushionAudioEngine {
     voice.freeAt = sB + 0.34;
   }
 
-  /**
-   * Supersonic micro-reward milestone chime at 25% / 50% / 75% progress (pooled, zero-GC).
-   * Rises cleanly in pitch across tiers (tier 1 -> tier 2 -> tier 3) to build finish-line excitement.
-   */
   triggerMilestone(tier: 1 | 2 | 3, atTime?: number): void {
     if (!this.ctx || !this.shardVoice) return;
     if (!this.isOffline && !this.effectiveAudio) return;
@@ -1301,7 +943,6 @@ export class CushionAudioEngine {
     };
   }
 
-  /** Bright, joyful 3-note ascending Lydian shimmer chime on New Record achievement. */
   triggerNewRecord(atTime?: number): void {
     if (!this.ctx || !this.sfxBus) return;
     if (!this.isOffline && !this.effectiveAudio) return;
@@ -1346,7 +987,6 @@ export class CushionAudioEngine {
     this.newRecordVoice = { startedAt: t, stopAt: t + 0.62, gain: masterCelebrate, nodes };
   }
 
-  /** Lush ascending harmonic bloom with sweeping shimmer on Dimensional Portal entry. */
   triggerPortal(atTime?: number): void {
     if (!this.ctx || !this.sfxBus) return;
     if (!this.isOffline && !this.effectiveAudio) return;
@@ -1471,17 +1111,11 @@ export class CushionAudioEngine {
   }
 
   dispose(): void {
-    if (this.seqTimer !== null) {
-      clearInterval(this.seqTimer);
-      this.seqTimer = null;
-    }
+    this.stopSafely(this.activeStemSource);
+    this.activeStemSource = null;
+    this.activeStemGain = null;
     this.stopSafely(this.pinkNoiseSource);
     this.pinkNoiseSource = null;
-    this.stopSafely(this.bassOsc);
-    this.stopSafely(this.arpOsc);
-    this.stopSafely(this.leadOsc);
-    this.stopSafely(this.kickOsc);
-    for (const o of this.padOscs) this.stopSafely(o);
     for (const v of this.pluckPool) {
       this.stopSafely(v.osc);
     }
@@ -1495,7 +1129,7 @@ export class CushionAudioEngine {
         for (const n of active.nodes) this.stopSafely(n);
       }
     }
-    for (const node of [...this.crashEchoNodes, ...this.musicSpaceNodes]) {
+    for (const node of this.crashEchoNodes) {
       try {
         node.disconnect();
       } catch {
@@ -1505,8 +1139,6 @@ export class CushionAudioEngine {
     this.crashEchoIn = null;
     this.crashEchoDuckGain = null;
     this.crashEchoNodes = [];
-    this.musicSpaceNodes = [];
-    this.padOscs = [];
     this.pluckPool = [];
     if (this.ctx && !this.isOffline) {
       void (this.ctx as AudioContext).close().catch(() => {});
@@ -1517,8 +1149,8 @@ export class CushionAudioEngine {
 
 /**
  * H4′ Worst-Case 60-Second Storm Harness Helper (runs inside Chromium OfflineAudioContext).
- * Schedules the FULL 118-124 BPM escalating melodic pulse (0m -> 600m across D1 & D2) +
- * milestone chimes + velvet drawing shimmer + 40 contacts/sec + 3 crashes (with 80ms echo duck) + shards + portal.
+ * Loads `./audio/stem_ocean.mp3` via single AudioBufferSourceNode + executes 40 contacts/sec,
+ * 3 crashes (with 80ms echo duck), velvet shimmer, shards, milestones, new-record & portal.
  */
 export async function runOfflineAudioStormTest(
   durationS = 60,
@@ -1533,6 +1165,7 @@ export async function runOfflineAudioStormTest(
   realtimeRatio: number;
   plucksAttempted: number;
   plucksTriggered: number;
+  stemDecoded: boolean;
   passed: boolean;
 }> {
   const frameCount = Math.floor(durationS * sampleRate);
@@ -1541,11 +1174,15 @@ export async function runOfflineAudioStormTest(
   engine.setDimension(1, 0);
   engine.setMusicMode('playing', 0);
 
-  engine.scheduleOfflineMusicRange(0.05, Math.min(24.0, durationS));
-  if (durationS > 24.0) {
-    engine.setDimension(2, 24.0);
-    engine.scheduleOfflineMusicRange(24.05, durationS);
-    engine.setDimension(1, 0);
+  let stemDecoded = false;
+  if (typeof fetch !== 'undefined') {
+    const resp = await fetch('./audio/stem_ocean.mp3');
+    if (resp.ok) {
+      const arr = await resp.arrayBuffer();
+      const buf = await offlineCtx.decodeAudioData(arr);
+      engine.startOfflineStemBuffer(buf, 0);
+      stemDecoded = true;
+    }
   }
 
   let plucksAttempted = 0;
@@ -1554,8 +1191,8 @@ export async function runOfflineAudioStormTest(
   for (let i = 0; i < durationS * 40; i++) {
     const t = 0.05 + i * 0.025;
     if (t >= durationS - 0.5) break;
-    if (t >= 24.0 && i > 0 && 0.05 + (i - 1) * 0.025 < 24.0) {
-      engine.setDimension(2, 24.0);
+    if (i % 120 === 0) {
+      engine.setProgress(Math.min(1, t / durationS), t);
     }
     plucksAttempted++;
     const speed = 90 + ((i * 73) % 750);
@@ -1604,7 +1241,7 @@ export async function runOfflineAudioStormTest(
 
   const peakDbfs = peakLinear > 1e-12 ? 20 * Math.log10(peakLinear) : -Infinity;
   const realtimeRatio = renderMs / (durationS * 1000);
-  const passed = peakDbfs <= -1.0 && maxDeltaSample < 0.25 && realtimeRatio < 0.5;
+  const passed = stemDecoded && peakDbfs <= -1.0 && maxDeltaSample < 0.25 && realtimeRatio < 0.5;
 
   return {
     durationS,
@@ -1616,6 +1253,7 @@ export async function runOfflineAudioStormTest(
     realtimeRatio,
     plucksAttempted,
     plucksTriggered,
+    stemDecoded,
     passed,
   };
 }

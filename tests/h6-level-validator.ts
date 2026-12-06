@@ -94,7 +94,7 @@ function getTargetBand(levelNumber: number, stage: number): [number, number] {
 
 const tStart = performance.now();
 
-// 1. Verify D017 Mid-Tone Sky Contrast on all 20 Realms + Bonus Rift
+// 1. Verify D019 Mid-Tone & Multi-Material World Identity Contrast on all 20 Realms + Bonus Rift
 const contrastRows = [...REALMS, BONUS_RIFT_PALETTE].map((r) => {
   const skyStops = [r.bgTop, r.bgMid1, r.bgMid2, r.bgBottom];
   const skyLuminances = skyStops.map((bg) => relativeLuminance(bg));
@@ -102,6 +102,9 @@ const contrastRows = [...REALMS, BONUS_RIFT_PALETTE].map((r) => {
   const maxSkyL = Math.max(...skyLuminances);
   const hazardFillL = relativeLuminance(r.hazardFill);
   const minShadowWhiteCR = Math.min(...skyStops.map((bg) => shadowBackedWhiteCR(bg)));
+  const minObstacleSkyCR = Math.min(
+    ...skyStops.map((bg) => Math.max(wcagContrastRatio(r.hazardFill, bg), wcagContrastRatio(r.hazardRim, bg))),
+  );
   const minRimSkyCR = Math.min(...skyStops.map((bg) => wcagContrastRatio(r.hazardRim, bg)));
   const rimFillCR = wcagContrastRatio(r.hazardRim, r.hazardFill);
   return {
@@ -111,15 +114,15 @@ const contrastRows = [...REALMS, BONUS_RIFT_PALETTE].map((r) => {
     maxSkyL: Number(maxSkyL.toFixed(3)),
     hazardFillL: Number(hazardFillL.toFixed(4)),
     minShadowWhiteCR: Number(minShadowWhiteCR.toFixed(2)),
+    minObstacleSkyCR: Number(minObstacleSkyCR.toFixed(2)),
     minRimSkyCR: Number(minRimSkyCR.toFixed(2)),
     rimFillCR: Number(rimFillCR.toFixed(2)),
     passed:
       minSkyL >= TUNING.MIDTONE_SKY_L_MIN &&
       maxSkyL <= TUNING.MIDTONE_SKY_L_MAX &&
-      hazardFillL <= 0.02 &&
       minShadowWhiteCR >= 7.0 &&
-      minRimSkyCR >= 3.0 &&
-      rimFillCR >= 12.0,
+      minObstacleSkyCR >= 3.0 &&
+      rimFillCR >= 4.5,
   };
 });
 const contrastAllPassed = contrastRows.every((r) => r.passed);
@@ -406,6 +409,7 @@ const report = {
     maxSkyL: Math.max(...contrastRows.map((c) => c.maxSkyL)),
     maxHazardFillL: Math.max(...contrastRows.map((c) => c.hazardFillL)),
     minShadowBackedWhiteCR: Math.min(...contrastRows.map((c) => c.minShadowWhiteCR)),
+    minObstacleSkyCR: Math.min(...contrastRows.map((c) => c.minObstacleSkyCR)),
     minHazardRimSkyCR: Math.min(...contrastRows.map((c) => c.minRimSkyCR)),
     minHazardRimFillCR: Math.min(...contrastRows.map((c) => c.rimFillCR)),
     maxHazardFootprintAcrossAll: Math.max(

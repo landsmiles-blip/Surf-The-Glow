@@ -716,6 +716,15 @@ export class RiftlineRenderer {
     // 3. Soft white horizon clouds & subtle drifting wisps (receding below in stratosphere; zero muddy peaks)
     if (this.sprites) {
       const horizonDrop = -state.cameraY * 0.42 * worldScale;
+      this.drawDimensionLandmarks(
+        ctx,
+        playfield,
+        state.cameraX,
+        horizonDrop,
+        worldScale,
+        stratFrac,
+        palette,
+      );
       const wisps = this.sprites.wisps;
       const wrapSpan = playfield.w + 340 * worldScale;
       ctx.save();
@@ -745,6 +754,126 @@ export class RiftlineRenderer {
       }
       ctx.restore();
     }
+  }
+
+  /**
+   * Subtle parallax environmental landmarks giving each Dimension (D1–D5) distinct visual identity (D019).
+   */
+  private drawDimensionLandmarks(
+    ctx: CanvasRenderingContext2D,
+    bounds: Rect,
+    cameraX: number,
+    horizonDrop: number,
+    worldScale: number,
+    stratFrac: number,
+    palette: RealmPalette,
+  ): void {
+    const baseAlpha = Math.max(0.02, 0.26 * (1 - stratFrac * 0.78));
+    const groundY = bounds.y + bounds.h + horizonDrop * 0.85;
+    if (groundY < bounds.y - 40) return;
+
+    ctx.save();
+    const dim = palette.dimensionId;
+    if (dim === 1) {
+      // Floating sunlit sky-islands & gentle distant cloud-lanterns
+      const span = 520 * worldScale;
+      const shift = ((cameraX * 0.07 * worldScale) % span + span) % span;
+      for (let x = bounds.x - shift - span; x < bounds.x + bounds.w + span; x += span * 0.5) {
+        const idx = Math.round((x + shift) / (span * 0.5));
+        const iy = bounds.y + bounds.h * (0.48 + ((idx * 17) % 5) * 0.055) + horizonDrop * 0.6;
+        const iw = (48 + ((idx * 13) % 3) * 16) * worldScale;
+        ctx.globalAlpha = baseAlpha * 0.85;
+        ctx.fillStyle = palette.cloudTint;
+        ctx.beginPath();
+        ctx.ellipse(x, iy, iw * 0.5, iw * 0.16, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = palette.peakBot;
+        ctx.beginPath();
+        ctx.moveTo(x - iw * 0.36, iy + 2);
+        ctx.lineTo(x + iw * 0.36, iy + 2);
+        ctx.lineTo(x, iy + iw * 0.28);
+        ctx.closePath();
+        ctx.fill();
+      }
+    } else if (dim === 2) {
+      // Distant pastel amethyst spires & temple arches
+      const span = 220 * worldScale;
+      const shift = ((cameraX * 0.065 * worldScale) % span + span) % span;
+      ctx.fillStyle = palette.peakTop;
+      for (let k = -1; k * span - shift < bounds.w + span; k++) {
+        const bx = bounds.x + k * span - shift;
+        const h1 = (110 + ((k * 31) & 63)) * worldScale;
+        const w1 = 36 * worldScale;
+        ctx.globalAlpha = baseAlpha * 0.95;
+        ctx.beginPath();
+        ctx.moveTo(bx, groundY);
+        ctx.lineTo(bx + w1 * 0.5, groundY - h1);
+        ctx.lineTo(bx + w1, groundY);
+        ctx.closePath();
+        ctx.fill();
+      }
+    } else if (dim === 3) {
+      // Crisp twilight minimalist cityscape skyline + tiny warm window lights
+      const step = 46 * worldScale;
+      const shift = ((cameraX * 0.08 * worldScale) % (step * 10) + step * 10) % (step * 10);
+      for (let k = -2; k < 24; k++) {
+        const sx = bounds.x + k * step - shift;
+        if (sx > bounds.x + bounds.w + step || sx + step < bounds.x - step) continue;
+        const seed = Math.abs((k + 99) * 2654435761) >>> 0;
+        const bh = (85 + (seed % 145)) * worldScale;
+        const bw = step * 0.84;
+        ctx.globalAlpha = baseAlpha * 1.05;
+        ctx.fillStyle = palette.peakTop;
+        ctx.fillRect(sx, groundY - bh, bw, bh + 40);
+        // Subtle warm/cyan penthouse beacon dots
+        if (seed % 3 !== 0) {
+          ctx.fillStyle = seed % 2 === 0 ? '#FFE699' : palette.hazardAccent;
+          ctx.globalAlpha = baseAlpha * 1.45;
+          for (let row = 0; row < 3; row++) {
+            ctx.fillRect(sx + bw * 0.25, groundY - bh + (12 + row * 16) * worldScale, 3 * worldScale, 3 * worldScale);
+            ctx.fillRect(sx + bw * 0.62, groundY - bh + (12 + row * 16) * worldScale, 3 * worldScale, 3 * worldScale);
+          }
+        }
+      }
+    } else if (dim === 4) {
+      // Layered dusk canyon mountain ridges
+      const step = 140 * worldScale;
+      const shift = ((cameraX * 0.06 * worldScale) % (step * 6) + step * 6) % (step * 6);
+      ctx.globalAlpha = baseAlpha * 1.05;
+      ctx.fillStyle = palette.peakTop;
+      ctx.beginPath();
+      ctx.moveTo(bounds.x - 20, groundY + 40);
+      for (let k = -1; k <= 10; k++) {
+        const px = bounds.x + k * step - shift;
+        const ph = (115 + ((Math.abs(k * 53) + palette.levelId * 19) % 110)) * worldScale;
+        ctx.lineTo(px, groundY - ph);
+        ctx.lineTo(px + step * 0.55, groundY - ph * 0.42);
+      }
+      ctx.lineTo(bounds.x + bounds.w + 40, groundY + 40);
+      ctx.closePath();
+      ctx.fill();
+    } else {
+      // D5: Distant celestial monolith ring arches & vertical horizon light beams
+      const span = 280 * worldScale;
+      const shift = ((cameraX * 0.075 * worldScale) % span + span) % span;
+      for (let k = -1; k * span - shift < bounds.w + span; k++) {
+        const cx = bounds.x + k * span - shift + span * 0.5;
+        ctx.globalAlpha = baseAlpha * 0.85;
+        ctx.strokeStyle = palette.hazardRim;
+        ctx.lineWidth = Math.max(1.5, 2.5 * worldScale);
+        ctx.beginPath();
+        ctx.arc(cx, groundY - 68 * worldScale, 58 * worldScale, Math.PI, Math.PI * 2);
+        ctx.stroke();
+
+        const beamGrad = ctx.createLinearGradient(cx, groundY - 220 * worldScale, cx, groundY);
+        beamGrad.addColorStop(0, 'rgba(255, 255, 255, 0)');
+        beamGrad.addColorStop(1, palette.hazardAccent);
+        ctx.fillStyle = beamGrad;
+        ctx.globalAlpha = baseAlpha * 0.5;
+        ctx.fillRect(cx - 4 * worldScale, groundY - 210 * worldScale, 8 * worldScale, 210 * worldScale);
+      }
+    }
+    ctx.restore();
   }
 
   private drawStarSet(
@@ -1655,6 +1784,7 @@ export class RiftlineRenderer {
   ): void {
     const rimPx = Math.max(2, TUNING.HAZARD_RIM_WIDTH_U * layout.worldScale);
     const pulse = 0.85 + 0.15 * Math.sin(state.simTimeS * 4.2);
+    const mat = palette.hazardMaterial;
 
     for (const h of state.hazards) {
       if (h.x < state.cameraX - 240 || h.x > state.cameraX + TUNING.WORLD_WIDTH + 240) {
@@ -1664,7 +1794,9 @@ export class RiftlineRenderer {
       const w = h.width * layout.worldScale;
       const ht = h.height * layout.worldScale;
       const kind = h.kind;
-      const blink = Math.sin(state.simTimeS * 2.1 + h.oscPhase * 1.7) > 0.94;
+      const blink = mat === 'cloud_block' && Math.sin(state.simTimeS * 2.1 + h.oscPhase * 1.7) > 0.94;
+      const accRgb = this.getRgbTuple(palette.hazardAccent);
+      const rimRgb = this.getRgbTuple(palette.hazardRim);
 
       ctx.save();
       ctx.translate(pos.x, pos.y);
@@ -1672,111 +1804,125 @@ export class RiftlineRenderer {
         ctx.rotate(h.angle);
       }
 
-      // Soft ambient dimensional aura + crisp dark silhouette body + bright 3u rim
+      // Soft ambient dimensional aura + Dimension-specific obstacle material fill + crisp rim (D019)
       ctx.shadowColor = palette.hazardGlow;
-      ctx.shadowBlur = 11 * pulse;
+      ctx.shadowBlur = mat === 'neon_prism' ? 14 * pulse : 9 * pulse;
       ctx.fillStyle = palette.hazardFill;
       ctx.strokeStyle = palette.hazardRim;
       ctx.lineWidth = rimPx;
-      ctx.lineJoin = 'round';
+      ctx.lineJoin = mat === 'pastel_blade' || mat === 'ice_crystal' || mat === 'neon_prism' ? 'miter' : 'round';
 
       switch (kind) {
         case 'monolith': {
           const hw = w * 0.5;
           const hh = ht * 0.5;
-          const cornerR = Math.min(w, ht) * 0.3;
+          const cornerR =
+            mat === 'cloud_block'
+              ? Math.min(w, ht) * 0.42
+              : mat === 'city_beam' || mat === 'neon_prism'
+                ? Math.min(w, ht) * 0.12
+                : Math.min(w, ht) * 0.26;
 
           const bodyGrad = ctx.createLinearGradient(-hw, -hh, hw, hh);
-          bodyGrad.addColorStop(0, palette.hazardFill);
-          bodyGrad.addColorStop(0.55, palette.ambientOuter);
-          bodyGrad.addColorStop(1, palette.hazardFill);
+          if (mat === 'neon_prism') {
+            bodyGrad.addColorStop(0, palette.hazardFill);
+            bodyGrad.addColorStop(0.55, palette.ambientOuter);
+            bodyGrad.addColorStop(1, palette.hazardFill);
+          } else {
+            bodyGrad.addColorStop(0, '#FFFFFF');
+            bodyGrad.addColorStop(0.45, palette.hazardFill);
+            bodyGrad.addColorStop(1, lerpHexColor(palette.hazardFill, palette.hazardAccent, 0.22));
+          }
           ctx.fillStyle = bodyGrad;
 
           ctx.beginPath();
-          ctx.roundRect(-hw, -hh, w, ht, cornerR);
+          if (mat === 'ice_crystal') {
+            // Faceted crystal slab
+            const bevel = Math.min(hw, hh) * 0.32;
+            ctx.moveTo(-hw + bevel, -hh);
+            ctx.lineTo(hw - bevel, -hh);
+            ctx.lineTo(hw, -hh + bevel);
+            ctx.lineTo(hw, hh - bevel);
+            ctx.lineTo(hw - bevel, hh);
+            ctx.lineTo(-hw + bevel, hh);
+            ctx.lineTo(-hw, hh - bevel);
+            ctx.lineTo(-hw, -hh + bevel);
+            ctx.closePath();
+          } else {
+            ctx.roundRect(-hw, -hh, w, ht, cornerR);
+          }
           ctx.fill();
           ctx.stroke();
 
           ctx.shadowBlur = 0;
 
-          const accRgb = this.getRgbTuple(palette.hazardAccent);
-          const bevelGrad = ctx.createLinearGradient(-hw, -hh, hw * 0.6, -hh + Math.min(ht, w) * 0.9);
-          bevelGrad.addColorStop(0, `rgba(${accRgb}, 0.28)`);
-          bevelGrad.addColorStop(0.6, `rgba(${accRgb}, 0.06)`);
-          bevelGrad.addColorStop(1, `rgba(${accRgb}, 0)`);
-          ctx.fillStyle = bevelGrad;
-          ctx.beginPath();
-          ctx.roundRect(-hw + rimPx * 0.8, -hh + rimPx * 0.8, w - rimPx * 1.6, ht - rimPx * 1.6, cornerR * 0.78);
-          ctx.fill();
+          if (mat === 'cloud_block') {
+            // Soft warm coral pillow inner highlight + playful D1 eyes
+            ctx.fillStyle = `rgba(${accRgb}, 0.26)`;
+            ctx.beginPath();
+            ctx.roundRect(-hw + rimPx * 1.1, -hh + rimPx * 1.1, w - rimPx * 2.2, (ht - rimPx * 2.2) * 0.55, cornerR * 0.72);
+            ctx.fill();
 
-          const heartR = Math.min(w, ht) * 0.48;
-          const heartY = ht >= w ? -hh * 0.12 : 0;
-          const lanternGrad = ctx.createRadialGradient(0, heartY, 1, 0, heartY, heartR * 1.55);
-          lanternGrad.addColorStop(0, 'rgba(255, 232, 178, 0.46)');
-          lanternGrad.addColorStop(0.45, `rgba(${accRgb}, 0.16)`);
-          lanternGrad.addColorStop(1, `rgba(${accRgb}, 0)`);
-          ctx.fillStyle = lanternGrad;
-          ctx.beginPath();
-          ctx.roundRect(-hw + rimPx, -hh + rimPx, w - rimPx * 2, ht - rimPx * 2, cornerR * 0.72);
-          ctx.fill();
-
-          ctx.strokeStyle = `rgba(${accRgb}, 0.34)`;
-          ctx.lineWidth = Math.max(1, rimPx * 0.42);
-          ctx.beginPath();
-          ctx.roundRect(
-            -hw * 0.56,
-            -hh * 0.66,
-            w * 0.56,
-            ht * 0.66,
-            Math.max(4, cornerR * 0.5),
-          );
-          ctx.stroke();
-
-          const starR = Math.max(2.5, Math.min(w, ht) * 0.11);
-          const starY = ht >= w ? hh * 0.46 : 0;
-          const starX = ht >= w ? 0 : hw * 0.54;
-          ctx.fillStyle = 'rgba(255, 238, 192, 0.72)';
-          ctx.beginPath();
-          ctx.moveTo(starX, starY - starR);
-          ctx.lineTo(starX + starR * 0.65, starY);
-          ctx.lineTo(starX, starY + starR);
-          ctx.lineTo(starX - starR * 0.65, starY);
-          ctx.closePath();
-          ctx.fill();
-
-          const minDim = Math.min(w, ht);
-          const eyeSep = Math.max(4, minDim * 0.19);
-          const eyeR = Math.max(2, minDim * 0.082);
-          this.drawCuteEyes(
-            ctx,
-            0,
-            heartY,
-            eyeSep,
-            eyeR,
-            -0.35,
-            0,
-            blink || (ht > w * 2.2 && Math.sin(state.simTimeS * 1.4 + h.oscPhase) > 0.25),
-            '#FFF7DB',
-            palette.hazardRim,
-          );
-
-          const haloBob = Math.sin(state.simTimeS * 2.8 + h.oscPhase) * 2.2 * layout.worldScale;
-          ctx.save();
-          ctx.globalAlpha = 0.32;
-          ctx.strokeStyle = palette.ribbonGlow;
-          ctx.lineWidth = Math.max(1.1, rimPx * 0.42);
-          ctx.beginPath();
-          ctx.ellipse(
-            0,
-            -hh - 5.5 * layout.worldScale + haloBob,
-            Math.max(7, hw * 0.68),
-            2.6 * layout.worldScale,
-            0,
-            0,
-            Math.PI * 2,
-          );
-          ctx.stroke();
-          ctx.restore();
+            const heartY = ht >= w ? -hh * 0.1 : 0;
+            const minDim = Math.min(w, ht);
+            this.drawCuteEyes(
+              ctx,
+              0,
+              heartY,
+              Math.max(4, minDim * 0.19),
+              Math.max(2, minDim * 0.082),
+              -0.35,
+              0,
+              blink || (ht > w * 2.2 && Math.sin(state.simTimeS * 1.4 + h.oscPhase) > 0.25),
+              '#103D4F',
+              palette.hazardAccent,
+            );
+          } else if (mat === 'city_beam') {
+            // Sleek architectural beam core stripes & glowing beacon slot
+            ctx.strokeStyle = palette.hazardAccent;
+            ctx.lineWidth = Math.max(1.5, rimPx * 0.52);
+            ctx.beginPath();
+            ctx.moveTo(0, -hh * 0.65);
+            ctx.lineTo(0, hh * 0.65);
+            ctx.stroke();
+            ctx.fillStyle = palette.hazardAccent;
+            ctx.fillRect(-hw * 0.38, -hh * 0.72, w * 0.38, Math.max(3, ht * 0.08));
+          } else if (mat === 'ice_crystal') {
+            // Specular glacier bevel & diamond rune
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+            ctx.beginPath();
+            ctx.moveTo(-hw * 0.75, -hh * 0.78);
+            ctx.lineTo(0, -hh * 0.78);
+            ctx.lineTo(-hw * 0.2, hh * 0.72);
+            ctx.lineTo(-hw * 0.75, hh * 0.45);
+            ctx.closePath();
+            ctx.fill();
+          } else if (mat === 'neon_prism') {
+            // Double wireframe neon prism
+            ctx.strokeStyle = palette.hazardAccent;
+            ctx.lineWidth = Math.max(1.3, rimPx * 0.48);
+            ctx.beginPath();
+            ctx.roundRect(-hw * 0.62, -hh * 0.68, w * 0.62, ht * 0.68, 3);
+            ctx.stroke();
+            const dR = Math.max(4, Math.min(w, ht) * 0.22);
+            ctx.fillStyle = '#FFFFFF';
+            ctx.beginPath();
+            ctx.moveTo(0, -dR);
+            ctx.lineTo(dR * 0.7, 0);
+            ctx.lineTo(0, dR);
+            ctx.lineTo(-dR * 0.7, 0);
+            ctx.closePath();
+            ctx.fill();
+          } else {
+            // Pastel blade geometric origami split
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.52)';
+            ctx.beginPath();
+            ctx.moveTo(-hw * 0.72, -hh * 0.72);
+            ctx.lineTo(hw * 0.72, -hh * 0.72);
+            ctx.lineTo(-hw * 0.72, hh * 0.72);
+            ctx.closePath();
+            ctx.fill();
+          }
           break;
         }
 
@@ -1792,9 +1938,15 @@ export class RiftlineRenderer {
           const rad = Math.min(arm * 0.36, 11 * layout.worldScale);
 
           const jellyGrad = ctx.createLinearGradient(-hw, -hh, hw, hh);
-          jellyGrad.addColorStop(0, palette.hazardFill);
-          jellyGrad.addColorStop(0.55, palette.ambientOuter);
-          jellyGrad.addColorStop(1, palette.hazardFill);
+          if (mat === 'neon_prism') {
+            jellyGrad.addColorStop(0, palette.hazardFill);
+            jellyGrad.addColorStop(0.55, palette.ambientOuter);
+            jellyGrad.addColorStop(1, palette.hazardFill);
+          } else {
+            jellyGrad.addColorStop(0, '#FFFFFF');
+            jellyGrad.addColorStop(0.5, palette.hazardFill);
+            jellyGrad.addColorStop(1, lerpHexColor(palette.hazardFill, palette.hazardAccent, 0.24));
+          }
           ctx.fillStyle = jellyGrad;
 
           ctx.beginPath();
@@ -1833,25 +1985,26 @@ export class RiftlineRenderer {
           ctx.arc(lobeX, lobeY, arm * 0.78, 0, Math.PI * 2);
           ctx.fill();
 
-          // Cute wide glowing eyes on the head lobe (upright even when L is rotated PI)
-          ctx.save();
-          ctx.translate(lobeX, lobeY + arm * 0.06);
-          if (Math.cos(h.angle) < 0) {
-            ctx.rotate(Math.PI);
+          if (mat === 'cloud_block') {
+            ctx.save();
+            ctx.translate(lobeX, lobeY + arm * 0.06);
+            if (Math.cos(h.angle) < 0) {
+              ctx.rotate(Math.PI);
+            }
+            this.drawCuteEyes(
+              ctx,
+              0,
+              0,
+              Math.max(4, arm * 0.19),
+              Math.max(2.1, arm * 0.088),
+              -0.3,
+              0,
+              blink,
+              '#103D4F',
+              palette.hazardAccent,
+            );
+            ctx.restore();
           }
-          this.drawCuteEyes(
-            ctx,
-            0,
-            0,
-            Math.max(4, arm * 0.19),
-            Math.max(2.1, arm * 0.088),
-            -0.3,
-            0,
-            blink,
-            '#FFF7DB',
-            palette.hazardRim,
-          );
-          ctx.restore();
 
           // 3 gently sine-waving non-lethal bioluminescent aqua tendrils below foot
           ctx.save();
@@ -1900,9 +2053,15 @@ export class RiftlineRenderer {
           ctx.restore();
 
           const orbGrad = ctx.createRadialGradient(-r * 0.25, -r * 0.25, r * 0.1, 0, 0, r);
-          orbGrad.addColorStop(0, palette.hazardFill);
-          orbGrad.addColorStop(0.65, palette.ambientOuter);
-          orbGrad.addColorStop(1, palette.hazardFill);
+          if (mat === 'neon_prism') {
+            orbGrad.addColorStop(0, palette.hazardFill);
+            orbGrad.addColorStop(0.65, palette.ambientOuter);
+            orbGrad.addColorStop(1, palette.hazardFill);
+          } else {
+            orbGrad.addColorStop(0, '#FFFFFF');
+            orbGrad.addColorStop(0.62, palette.hazardFill);
+            orbGrad.addColorStop(1, lerpHexColor(palette.hazardFill, palette.hazardAccent, 0.25));
+          }
           ctx.fillStyle = orbGrad;
           ctx.beginPath();
           ctx.arc(0, 0, r, 0, Math.PI * 2);
@@ -1910,26 +2069,28 @@ export class RiftlineRenderer {
           ctx.stroke();
 
           ctx.shadowBlur = 0;
-          ctx.fillStyle = 'rgba(255, 255, 255, 0.2)';
+          ctx.fillStyle = mat === 'neon_prism' ? palette.hazardAccent : 'rgba(255, 255, 255, 0.45)';
           ctx.beginPath();
-          ctx.arc(faceDir * r * 0.18, -r * 0.26, r * 0.38, 0, Math.PI * 2);
+          ctx.arc(faceDir * r * 0.18, -r * 0.26, r * 0.34, 0, Math.PI * 2);
           ctx.fill();
 
-          ctx.save();
-          ctx.rotate(-h.angle);
-          this.drawCuteEyes(
-            ctx,
-            faceDir * r * 0.24,
-            -r * 0.04,
-            Math.max(3, r * 0.27),
-            Math.max(1.9, r * 0.18),
-            faceDir * 0.45,
-            0,
-            blink,
-            '#FFF8E2',
-            palette.hazardRim,
-          );
-          ctx.restore();
+          if (mat === 'cloud_block') {
+            ctx.save();
+            ctx.rotate(-h.angle);
+            this.drawCuteEyes(
+              ctx,
+              faceDir * r * 0.24,
+              -r * 0.04,
+              Math.max(3, r * 0.27),
+              Math.max(1.9, r * 0.18),
+              faceDir * 0.45,
+              0,
+              blink,
+              '#103D4F',
+              palette.hazardAccent,
+            );
+            ctx.restore();
+          }
           break;
         }
 
@@ -1975,9 +2136,15 @@ export class RiftlineRenderer {
           ctx.restore();
 
           const coreGrad = ctx.createRadialGradient(faceDir * r * 0.25, 0, r * 0.1, 0, 0, r);
-          coreGrad.addColorStop(0, palette.hazardFill);
-          coreGrad.addColorStop(0.58, palette.ambientOuter);
-          coreGrad.addColorStop(1, palette.hazardFill);
+          if (mat === 'neon_prism') {
+            coreGrad.addColorStop(0, palette.hazardFill);
+            coreGrad.addColorStop(0.58, palette.ambientOuter);
+            coreGrad.addColorStop(1, palette.hazardFill);
+          } else {
+            coreGrad.addColorStop(0, '#FFFFFF');
+            coreGrad.addColorStop(0.58, palette.hazardFill);
+            coreGrad.addColorStop(1, lerpHexColor(palette.hazardFill, palette.hazardRim, 0.2));
+          }
           ctx.fillStyle = coreGrad;
           ctx.beginPath();
           ctx.arc(0, 0, r, 0, Math.PI * 2);
@@ -2010,9 +2177,15 @@ export class RiftlineRenderer {
           const tipY = dir * ht;
 
           const spireGrad = ctx.createLinearGradient(-hw, 0, hw, tipY);
-          spireGrad.addColorStop(0, palette.ambientOuter);
-          spireGrad.addColorStop(0.55, palette.hazardFill);
-          spireGrad.addColorStop(1, palette.ambientOuter);
+          if (mat === 'neon_prism') {
+            spireGrad.addColorStop(0, palette.ambientOuter);
+            spireGrad.addColorStop(0.55, palette.hazardFill);
+            spireGrad.addColorStop(1, palette.ambientOuter);
+          } else {
+            spireGrad.addColorStop(0, '#FFFFFF');
+            spireGrad.addColorStop(0.55, palette.hazardFill);
+            spireGrad.addColorStop(1, lerpHexColor(palette.hazardFill, palette.hazardRim, 0.24));
+          }
           ctx.fillStyle = spireGrad;
 
           ctx.beginPath();
@@ -2028,9 +2201,8 @@ export class RiftlineRenderer {
           ctx.stroke();
 
           ctx.shadowBlur = 0;
-          // Left bevel sheen
-          const accRgb = this.getRgbTuple(palette.hazardAccent);
-          ctx.fillStyle = `rgba(${accRgb}, 0.14)`;
+          // Left specular crystal bevel sheen
+          ctx.fillStyle = mat === 'neon_prism' ? `rgba(${accRgb}, 0.22)` : 'rgba(255, 255, 255, 0.48)';
           ctx.beginPath();
           ctx.moveTo(-hw * 0.85, 0);
           ctx.lineTo(0, 0);
@@ -2168,9 +2340,7 @@ export class RiftlineRenderer {
           ctx.setLineDash([]);
           ctx.restore();
 
-          // Soft luminous corona bloom around eclipse rim
-          const rimRgb = this.getRgbTuple(palette.hazardRim);
-          const accRgb = this.getRgbTuple(palette.hazardAccent);
+          // Soft luminous corona bloom around rim
           const haloGrad = ctx.createRadialGradient(0, 0, liveR * 0.72, 0, 0, liveR * 1.24);
           haloGrad.addColorStop(0, `rgba(${rimRgb}, 0)`);
           haloGrad.addColorStop(0.55, `rgba(${accRgb}, 0.28)`);
@@ -2180,13 +2350,19 @@ export class RiftlineRenderer {
           ctx.arc(0, 0, liveR * 1.24, 0, Math.PI * 2);
           ctx.fill();
 
-          // Deep eclipsed core + sharp 3u luminous outer rim
+          // Dimension-specific pulse core + crisp rim
           ctx.shadowColor = palette.hazardRim;
           ctx.shadowBlur = 14 * pulse;
           const eGrad = ctx.createRadialGradient(0, 0, liveR * 0.1, 0, 0, liveR);
-          eGrad.addColorStop(0, palette.ambientOuter);
-          eGrad.addColorStop(0.7, palette.hazardFill);
-          eGrad.addColorStop(1, palette.ambientOuter);
+          if (mat === 'neon_prism') {
+            eGrad.addColorStop(0, palette.ambientOuter);
+            eGrad.addColorStop(0.7, palette.hazardFill);
+            eGrad.addColorStop(1, palette.ambientOuter);
+          } else {
+            eGrad.addColorStop(0, '#FFFFFF');
+            eGrad.addColorStop(0.65, palette.hazardFill);
+            eGrad.addColorStop(1, lerpHexColor(palette.hazardFill, palette.hazardRim, 0.22));
+          }
           ctx.fillStyle = eGrad;
           ctx.strokeStyle = palette.hazardRim;
           ctx.lineWidth = rimPx;
@@ -2241,16 +2417,16 @@ export class RiftlineRenderer {
             ctx.save();
             ctx.rotate(bladeAngle);
 
-            const wingGrad = ctx.createLinearGradient(-halfLen, 0, halfLen, 0);
-            if (bIdx === 0) {
-              wingGrad.addColorStop(0, palette.hazardFill);
-              wingGrad.addColorStop(0.5, palette.ambientOuter);
-              wingGrad.addColorStop(1, palette.hazardFill);
-            } else {
-              wingGrad.addColorStop(0, palette.ambientOuter);
-              wingGrad.addColorStop(0.5, palette.hazardFill);
-              wingGrad.addColorStop(1, palette.ambientOuter);
-            }
+          const wingGrad = ctx.createLinearGradient(-halfLen, 0, halfLen, 0);
+          if (mat === 'neon_prism') {
+            wingGrad.addColorStop(0, palette.hazardFill);
+            wingGrad.addColorStop(0.5, palette.ambientOuter);
+            wingGrad.addColorStop(1, palette.hazardFill);
+          } else {
+            wingGrad.addColorStop(0, '#FFFFFF');
+            wingGrad.addColorStop(0.5, palette.hazardFill);
+            wingGrad.addColorStop(1, lerpHexColor(palette.hazardFill, palette.hazardRim, 0.16));
+          }
             ctx.fillStyle = wingGrad;
 
             ctx.beginPath();
@@ -2319,18 +2495,30 @@ export class RiftlineRenderer {
           }
           ctx.restore();
 
-          this.drawCuteEyes(
-            ctx,
-            0,
-            -coreR * 0.08,
-            Math.max(2.6, coreR * 0.38),
-            Math.max(1.6, coreR * 0.24),
-            -0.3,
-            0,
-            blink,
-            '#FFF8E2',
-            palette.hazardRim,
-          );
+          if (mat === 'cloud_block') {
+            this.drawCuteEyes(
+              ctx,
+              0,
+              -coreR * 0.08,
+              Math.max(2.6, coreR * 0.38),
+              Math.max(1.6, coreR * 0.24),
+              -0.3,
+              0,
+              blink,
+              '#103D4F',
+              palette.hazardAccent,
+            );
+          } else {
+            const gR = Math.max(3, coreR * 0.48);
+            ctx.fillStyle = palette.hazardAccent;
+            ctx.beginPath();
+            ctx.moveTo(0, -gR);
+            ctx.lineTo(gR, 0);
+            ctx.lineTo(0, gR);
+            ctx.lineTo(-gR, 0);
+            ctx.closePath();
+            ctx.fill();
+          }
           ctx.restore();
           break;
         }
@@ -2343,9 +2531,15 @@ export class RiftlineRenderer {
           const tip = halfThick * 0.85;
 
           const pinGrad = ctx.createRadialGradient(0, 0, halfThick * 0.4, 0, 0, halfLen);
-          pinGrad.addColorStop(0, palette.hazardFill);
-          pinGrad.addColorStop(0.55, palette.ambientOuter);
-          pinGrad.addColorStop(1, palette.hazardFill);
+          if (mat === 'neon_prism') {
+            pinGrad.addColorStop(0, palette.hazardFill);
+            pinGrad.addColorStop(0.55, palette.ambientOuter);
+            pinGrad.addColorStop(1, palette.hazardFill);
+          } else {
+            pinGrad.addColorStop(0, '#FFFFFF');
+            pinGrad.addColorStop(0.65, palette.hazardFill);
+            pinGrad.addColorStop(1, lerpHexColor(palette.hazardFill, palette.hazardRim, 0.15));
+          }
           ctx.fillStyle = pinGrad;
 
           ctx.beginPath();
@@ -2412,21 +2606,31 @@ export class RiftlineRenderer {
           ctx.arc(0, 0, halfThick * 1.65, 0, Math.PI * 2);
           ctx.fill();
 
-          // Adorable blinking celestial eyes at the core (counter-rotated upright!)
           ctx.save();
           ctx.rotate(-h.angle);
-          this.drawCuteEyes(
-            ctx,
-            0,
-            0,
-            Math.max(4, halfThick * 0.48),
-            Math.max(2.2, halfThick * 0.3),
-            0,
-            0,
-            blink,
-            '#FFF8E2',
-            palette.hazardRim,
-          );
+          if (mat === 'cloud_block') {
+            this.drawCuteEyes(
+              ctx,
+              0,
+              0,
+              Math.max(4, halfThick * 0.48),
+              Math.max(2.2, halfThick * 0.3),
+              0,
+              0,
+              blink,
+              '#103D4F',
+              palette.hazardAccent,
+            );
+          } else {
+            const hubR = Math.max(3.5, halfThick * 0.65);
+            ctx.fillStyle = '#FFFFFF';
+            ctx.strokeStyle = palette.hazardRim;
+            ctx.lineWidth = Math.max(1.4, rimPx * 0.55);
+            ctx.beginPath();
+            ctx.arc(0, 0, hubR, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+          }
           ctx.restore();
           break;
         }

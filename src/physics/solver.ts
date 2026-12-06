@@ -629,10 +629,10 @@ export function stepPhysics(
             segWhip < -20
               ? Math.min(TUNING.RIBBON_WHIP_TRANSFER_MAX, -segWhip * TUNING.RIBBON_WHIP_TRANSFER_K)
               : 0;
-          // Intentional uphill ski-jump carve (> 20 deg) launches skyward; gentle glides bounce cleanly by e
+          // Intentional uphill ski-jump carve (> 27 deg) launches skyward; gentle glides bounce cleanly by e
           const rampBoost =
-            rTy < -0.34
-              ? Math.min(TUNING.RIBBON_RAMP_LAUNCH_MAX, (-rTy - 0.34) * 340)
+            rTy < -0.45
+              ? Math.min(TUNING.RIBBON_RAMP_LAUNCH_MAX, (-rTy - 0.45) * 340)
               : 0;
           const totalLift = whipBoost + rampBoost;
           if (totalLift > 0) {
@@ -640,7 +640,7 @@ export function stepPhysics(
             traveler.vy += ny * totalLift;
           }
         } else {
-          // Rolling/scooping contact: upward snake flick throws cleanly; steep uphill curve (> 20 deg) launches
+          // Rolling/scooping contact: upward snake flick throws cleanly; steep uphill curve (> 27 deg) launches
           if (segWhip < -35) {
             const whipBoost = Math.min(
               TUNING.RIBBON_WHIP_TRANSFER_MAX,
@@ -649,8 +649,8 @@ export function stepPhysics(
             traveler.vx += Math.max(0, nx) * whipBoost * 0.25;
             traveler.vy += ny * whipBoost;
           }
-          if (rTy < -0.34 && traveler.vx > 180 && traveler.vy > -320) {
-            const rampKick = Math.min(130, (-rTy - 0.34) * 280);
+          if (rTy < -0.45 && traveler.vx > 240 && traveler.vy > -370) {
+            const rampKick = Math.min(150, (-rTy - 0.45) * 320);
             traveler.vy += ny * rampKick;
           }
         }

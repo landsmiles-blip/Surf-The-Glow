@@ -29,6 +29,7 @@ const MIME = {
   '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.mp3': 'audio/mpeg',
 };
 
 function walkFiles(dir) {
@@ -69,11 +70,16 @@ if (!existsSync(join(distDir, 'index.html'))) {
   process.exit(1);
 }
 
-// 1. Static bundle budget (< 500 KiB Phase 3 ceiling) & Playgama config & zero direct ytgame calls
+// 1. Static bundle budget: JS/CSS/HTML code < 500 KiB, total dist + offline music stems < 2 MiB (< 5 MB YouTube cap)
 const distFiles = walkFiles(distDir);
 const totalDistBytes = distFiles.reduce((s, f) => s + f.size, 0);
+const codeOnlyBytes = distFiles
+  .filter((f) => !f.path.endsWith('.mp3'))
+  .reduce((s, f) => s + f.size, 0);
 const maxSingleFileBytes = distFiles.reduce((m, f) => Math.max(m, f.size), 0);
-const bundleUnder500KiB = totalDistBytes < 500 * 1024;
+const codeUnder500KiB = codeOnlyBytes < 500 * 1024;
+const bundleUnder2MB = totalDistBytes < 2 * 1024 * 1024;
+const bundleUnder500KiB = codeUnder500KiB && bundleUnder2MB;
 const bundleUnder5MB = totalDistBytes < 5 * 1024 * 1024;
 const singleFileUnder30MiB = maxSingleFileBytes < 30 * 1024 * 1024;
 const playgamaConfigPresent = existsSync(join(distDir, 'playgama-bridge-config.json'));

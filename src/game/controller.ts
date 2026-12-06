@@ -1480,7 +1480,8 @@ export class RiftlineController {
     const stars = ratio >= 0.7 ? 3 : ratio >= 0.35 ? 2 : 1;
 
     const wispBonus = this.wispsRescued * TUNING.WISP_BONUS_SHARDS;
-    const baseAward = Math.max(2, this.shardsCollected) + wispBonus;
+    const clearBonus = this.isBonusRift ? 0 : TUNING.LEVEL_CLEAR_BONUS_SHARDS;
+    const baseAward = Math.max(2, this.shardsCollected) + clearBonus + wispBonus;
     this.runBaseShardsForReward = baseAward;
 
     let wispJustUnlocked = false;

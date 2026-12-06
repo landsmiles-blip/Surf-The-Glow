@@ -309,9 +309,12 @@ export function computeLevelDifficulty(params: {
   let slopeSum = 0;
   let slopeCount = 0;
   for (let i = 0; i + 1 < encounters.length; i++) {
-    const dx = Math.max(1, encounters[i + 1].x - encounters[i].x);
+    const dxNorm = Math.max(
+      1,
+      (encounters[i + 1].x - encounters[i].x) * (10 / TUNING.UNITS_PER_METER),
+    );
     const dy = Math.abs(encounters[i + 1].centerY - encounters[i].centerY);
-    slopeSum += dy / dx;
+    slopeSum += dy / dxNorm;
     slopeCount++;
   }
   const meanAbsGateSlope = slopeCount > 0 ? slopeSum / slopeCount : 0;
