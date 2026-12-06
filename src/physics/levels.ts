@@ -982,7 +982,6 @@ function buildFromEncounters(params: {
     const huntEnd = lengthUnits - Math.round(500 * X_SCALE);
     const huntSpacing = 480;
     const huntCount = Math.max(6, Math.floor((huntEnd - huntStart) / huntSpacing) + 1);
-    const huntOffsets = [0, -56, 56, 0, -44, 44];
     for (let k = 0; k < huntCount; k++) {
       const frac = huntCount === 1 ? 0.5 : k / (huntCount - 1);
       const triggerX = Math.round(huntStart + frac * (huntEnd - huntStart));
@@ -1000,8 +999,6 @@ function buildFromEncounters(params: {
           height: 62,
           vx: -405,
           highAltitude: true,
-          trackHighSky: true,
-          trackYOffset: huntOffsets[(k + levelNumber) % huntOffsets.length],
           oscPhase: k * 0.8,
         }),
       );

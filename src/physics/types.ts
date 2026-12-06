@@ -107,10 +107,6 @@ export interface Hazard {
   anchorTop?: boolean;
   /** Optional upper-stratosphere sentinel layer (D017 anti-cheese) */
   highAltitude?: boolean;
-  /** D021: When true, locks onto traveler altitude band at launch if traveler.y < TUNING.HIGH_SKY_TRACK_Y */
-  trackHighSky?: boolean;
-  /** D021: Vertical offset (u) applied when altitude-tracking hunter launches */
-  trackYOffset?: number;
   /** Fairness telegraph & H3′ telemetry */
   telegraphShownAtMs: number | null;
   firstVisibleAtMs: number | null;

@@ -409,11 +409,16 @@ export function stepPhysics(
     if (h.launchTriggerX !== undefined && !h.launched) {
       if (traveler.x >= h.launchTriggerX) {
         h.launched = true;
-        if (h.trackHighSky) {
+        const huntMatch = h.highAltitude ? /^l(\d+)_hunt_(\d+)$/.exec(h.id) : null;
+        if (huntMatch) {
           if (traveler.y < TUNING.HIGH_SKY_TRACK_Y) {
+            const lvlNum = Number(huntMatch[1]);
+            const huntIdx = Number(huntMatch[2]) - 1;
+            const huntOffsets = [0, -56, 56, 0, -44, 44];
+            const yOffset = huntOffsets[(huntIdx + lvlNum) % huntOffsets.length];
             const targetY = Math.max(
               -420,
-              Math.min(TUNING.HIGH_SKY_TRACK_Y - 12, traveler.y + (h.trackYOffset ?? 0)),
+              Math.min(TUNING.HIGH_SKY_TRACK_Y - 12, traveler.y + yOffset),
             );
             h.y = targetY;
             h.baseY = targetY;
