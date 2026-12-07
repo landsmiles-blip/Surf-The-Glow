@@ -194,15 +194,22 @@ export class RibbonStore {
       prev = next;
     }
 
-    // Sliding-window snake retraction: reel in oldest tail segments of THIS active stroke
+    // Sliding-window snake retraction: reel in oldest tail segments of THIS active stroke without yanking segments under the tire
     if (stroke.arcLength > TUNING.RIBBON_SNAKE_MAX_ARC_U) {
+      const underTireDistSq = (clearThreshold + 12) * (clearThreshold + 12);
+      const hardCapArc = TUNING.RIBBON_SNAKE_MAX_ARC_U * 1.25;
       let writeIdx = 0;
       for (let i = 0; i < this.segments.length; i++) {
         const seg = this.segments[i];
         if (seg.strokeId === stroke.id && stroke.arcLength > TUNING.RIBBON_SNAKE_MAX_ARC_U) {
-          const sLen = seg.len ?? Math.hypot(seg.bx - seg.ax, seg.by - seg.ay);
-          stroke.arcLength = Math.max(0, stroke.arcLength - sLen);
-          continue;
+          const underTire =
+            stroke.arcLength <= hardCapArc &&
+            distPointToSegmentSq(traveler.x, traveler.y, seg.ax, seg.ay, seg.bx, seg.by).distSq <= underTireDistSq;
+          if (!underTire) {
+            const sLen = seg.len ?? Math.hypot(seg.bx - seg.ax, seg.by - seg.ay);
+            stroke.arcLength = Math.max(0, stroke.arcLength - sLen);
+            continue;
+          }
         }
         this.segments[writeIdx++] = seg;
       }

@@ -14,6 +14,86 @@ import type {
 const R_SUM = TUNING.TRAVELER_RADIUS + TUNING.RIBBON_RADIUS; // 20.5u
 const R_SUM_SQ = R_SUM * R_SUM;
 
+interface SolverRideState {
+  lastSimTimeS: number;
+  lastSegId: number;
+  lastStrokeId: number;
+  smoothStreakS: number;
+  smoothSegs: number;
+  rollbackTimeS: number;
+  wallRollbackS: number;
+  jaggedPenaltyS: number;
+  jaggedStreak: number;
+  airTimeS: number;
+  prevSegDx: number;
+  prevSegDy: number;
+  hasPrevSeg: boolean;
+}
+
+const rideStates = new WeakMap<TravelerState, SolverRideState>();
+
+function getRideState(traveler: TravelerState, simTimeS: number): SolverRideState {
+  let st = rideStates.get(traveler);
+  if (!st || simTimeS < st.lastSimTimeS - 1e-4) {
+    st = {
+      lastSimTimeS: simTimeS,
+      lastSegId: -1,
+      lastStrokeId: -1,
+      smoothStreakS: 0,
+      smoothSegs: 0,
+      rollbackTimeS: 0,
+      wallRollbackS: 0,
+      jaggedPenaltyS: 0,
+      jaggedStreak: 0,
+      airTimeS: 0,
+      prevSegDx: 1,
+      prevSegDy: 0,
+      hasPrevSeg: false,
+    };
+    rideStates.set(traveler, st);
+  } else {
+    st.lastSimTimeS = simTimeS;
+  }
+  return st;
+}
+
+function segAngleDiffRad(dx1: number, dy1: number, dx2: number, dy2: number): number {
+  const l1 = Math.hypot(dx1, dy1);
+  const l2 = Math.hypot(dx2, dy2);
+  if (l1 < 1e-6 || l2 < 1e-6) return 0;
+  const dot = Math.max(-1, Math.min(1, (dx1 * dx2 + dy1 * dy2) / (l1 * l2)));
+  return Math.acos(dot);
+}
+
+function computeSegmentKinkRad(
+  seg: RibbonSegment,
+  segments: readonly RibbonSegment[],
+  ride: SolverRideState,
+): number {
+  const sdx = seg.bx - seg.ax;
+  const sdy = seg.by - seg.ay;
+  let maxKink = 0;
+
+  for (let i = 0; i < segments.length; i++) {
+    const other = segments[i];
+    if (other.ghost || other.id === seg.id || other.strokeId !== seg.strokeId) continue;
+    const isNeighbor =
+      Math.abs(other.id - seg.id) === 1 ||
+      (Math.abs(other.bx - seg.ax) < 2 && Math.abs(other.by - seg.ay) < 2) ||
+      (Math.abs(other.ax - seg.bx) < 2 && Math.abs(other.ay - seg.by) < 2);
+    if (!isNeighbor) continue;
+    const diff = segAngleDiffRad(sdx, sdy, other.bx - other.ax, other.by - other.ay);
+    if (diff > maxKink) maxKink = diff;
+  }
+
+  if (ride.hasPrevSeg && ride.lastStrokeId === seg.strokeId && ride.lastSegId !== seg.id) {
+    const diff = segAngleDiffRad(ride.prevSegDx, ride.prevSegDy, sdx, sdy);
+    if (diff > maxKink) maxKink = diff;
+  }
+
+  return maxKink;
+}
+
 export interface SweptHit {
   hit: boolean;
   t: number; // [0, 1]
@@ -398,6 +478,7 @@ export function stepPhysics(
   const useLaunchRamp = opts.useLaunchRamp ?? true;
   const checkBoundaries = opts.checkBoundaries ?? true;
   const simTimeS = opts.simTimeS ?? 0;
+  const ride = getRideState(traveler, simTimeS);
 
   traveler.prevX = traveler.x;
   traveler.prevY = traveler.y;
@@ -443,7 +524,7 @@ export function stepPhysics(
   }
 
   if (cruiseControl) {
-    // D022 True Momentum Physics: let drawn slopes govern speed organically while preventing soft-lock at vx = 0
+    // D023 Additive Climb, Half-Pipe Roll-Back & Smoothness Acceleration over D022 momentum base
     if (useLaunchRamp && TUNING.LAUNCH_RAMP_DURATION_S > 0 && simTimeS < TUNING.LAUNCH_RAMP_DURATION_S) {
       const rampT = Math.max(0, Math.min(1, simTimeS / TUNING.LAUNCH_RAMP_DURATION_S));
       const ease = rampT * rampT * (3 - 2 * rampT);
@@ -452,15 +533,28 @@ export function stepPhysics(
       if (traveler.vx < rampTarget) {
         traveler.vx += (rampTarget - traveler.vx) * 2.4 * dt;
       }
-    } else if (traveler.vx < TUNING.SOFT_MIN_VX) {
-      // Soft minimum forward-recovery nudge (stronger after steep-wall rebound so vx = 0 never soft-locks)
-      const mult = traveler.vx < 0 ? 1.8 : 1.0;
-      traveler.vx += TUNING.VX_RECOVERY_ACCEL * mult * dt;
-    } else if (traveler.vx > TUNING.BASE_VX) {
-      traveler.vx += (TUNING.BASE_VX - traveler.vx) * TUNING.VX_SURGE_DECAY_STIFFNESS * dt;
+      ride.rollbackTimeS = 0;
+    } else if (traveler.vx < 0) {
+      if (ride.wallRollbackS > 0 && (traveler.vx < -120 || Math.abs(traveler.vy) > 45)) {
+        ride.wallRollbackS = Math.max(0, ride.wallRollbackS - dt);
+      } else {
+        traveler.vx += TUNING.VX_RECOVERY_ACCEL * 1.8 * dt;
+      }
     } else {
-      const glideRate = traveler.grounded ? 0.35 : TUNING.VX_CRUISE_STIFFNESS;
-      traveler.vx += (TUNING.BASE_VX - traveler.vx) * glideRate * dt;
+      ride.rollbackTimeS = 0;
+      if (ride.wallRollbackS > 0) ride.wallRollbackS = Math.max(0, ride.wallRollbackS - dt);
+      if (ride.jaggedPenaltyS <= 0) {
+        if (traveler.vx < TUNING.SOFT_MIN_VX) {
+          traveler.vx += TUNING.VX_RECOVERY_ACCEL * dt;
+        } else if (traveler.vx > TUNING.BASE_VX) {
+          if (!traveler.grounded || ride.smoothStreakS < 0.36 || ride.smoothSegs < 10) {
+            traveler.vx += (TUNING.BASE_VX - traveler.vx) * TUNING.VX_SURGE_DECAY_STIFFNESS * dt;
+          }
+        } else {
+          const glideRate = traveler.grounded ? 0.35 : TUNING.VX_CRUISE_STIFFNESS;
+          traveler.vx += (TUNING.BASE_VX - traveler.vx) * glideRate * dt;
+        }
+      }
     }
     if (traveler.vx < TUNING.MIN_VX) traveler.vx = TUNING.MIN_VX;
     else if (traveler.vx > TUNING.MAX_VX) traveler.vx = TUNING.MAX_VX;
@@ -598,80 +692,11 @@ export function stepPhysics(
       }
     }
 
-    // Resolve velocity impulse (C1.3 + D022 True Momentum Physics)
+    // Resolve velocity impulse (C1.3 + D023 Additive Climb, Half-Pipe Roll-Back & Smoothness Acceleration)
+    const prevAirTimeS = ride.airTimeS;
+    ride.airTimeS = 0;
+    const preVx = traveler.vx;
     const vn = traveler.vx * nx + traveler.vy * ny;
-    let bounced = false;
-    let impactSpeed = 0;
-    const boostReady = simTimeS - traveler.lastContactTimeS >= 0.14;
-    if (vn < 0) {
-      impactSpeed = -vn;
-      const e =
-        impactSpeed > TUNING.RESTITUTION_SPEED_THRESHOLD
-          ? TUNING.RIBBON_RESTITUTION
-          : 0;
-      bounced = e > 0;
-      const preVx = traveler.vx;
-      traveler.vx -= (1 + e) * vn * nx;
-      traveler.vy -= (1 + e) * vn * ny;
-
-      // D022: Smooth rolling surf curves preserve tangential flow; jagged bumps & vertical walls scrub or rebound genuinely
-      if (cruiseControl) {
-        if (ny < -0.45 && nx >= -0.60) {
-          const minKeepFrac = nx >= -0.45 ? 0.88 : 0.78;
-          if (preVx > 0 && traveler.vx < preVx * minKeepFrac) {
-            traveler.vx = preVx * minKeepFrac;
-          }
-        } else if (preVx > 160 && bounced && nx < -0.60 && nx > -0.80) {
-          const scrub = Math.max(0.45, 1 + (nx + 0.35) * 0.65);
-          traveler.vx = Math.min(traveler.vx, preVx * scrub);
-        }
-        // Steep vertical walls (nx <= -0.80) retain raw physical rebound (may briefly go negative)
-      }
-
-      // Throw-and-Catch launch: 140ms cooldown prevents multi-substep rocket stacking
-      if (ny < -0.35 && boostReady) {
-        const segWhip = primaryHit.seg.whipVy ?? 0;
-        let rTx = -ny;
-        let rTy = nx;
-        if (rTx < 0) {
-          rTx = -rTx;
-          rTy = -rTy;
-        }
-        if (bounced) {
-          const whipBoost =
-            segWhip < -20
-              ? Math.min(TUNING.RIBBON_WHIP_TRANSFER_MAX, -segWhip * TUNING.RIBBON_WHIP_TRANSFER_K)
-              : 0;
-          // Intentional uphill ski-jump carve (> 27 deg) launches skyward; gentle glides bounce cleanly by e
-          const rampBoost =
-            rTy < -0.45
-              ? Math.min(TUNING.RIBBON_RAMP_LAUNCH_MAX, (-rTy - 0.45) * 340)
-              : 0;
-          const totalLift = whipBoost + rampBoost;
-          if (totalLift > 0) {
-            traveler.vx += Math.max(0, nx) * totalLift * 0.25;
-            traveler.vy += ny * totalLift;
-          }
-        } else {
-          // Smooth rolling/scooping contact: upward snake flick throws cleanly; steep uphill curve (> 27 deg) launches
-          if (segWhip < -35) {
-            const whipBoost = Math.min(
-              TUNING.RIBBON_WHIP_TRANSFER_MAX,
-              (-segWhip - 35) * TUNING.RIBBON_WHIP_TRANSFER_K,
-            );
-            traveler.vx += Math.max(0, nx) * whipBoost * 0.25;
-            traveler.vy += ny * whipBoost;
-          }
-          if (rTy < -0.45 && traveler.vx > 240 && traveler.vy > -370) {
-            const rampKick = Math.min(150, (-rTy - 0.45) * 320);
-            traveler.vy += ny * rampKick;
-          }
-        }
-      }
-    }
-
-    // Tangential forward assist along slope (C1.6 + D022 rolling-wave momentum surge)
-    // Forward tangent vector pointing generally in +X direction
     let tx = -ny;
     let ty = nx;
     if (tx < 0) {
@@ -679,6 +704,163 @@ export function stepPhysics(
       ty = -ty;
     }
     const sinTheta = ty; // downhill positive (+Y is down in canvas)
+    const segDx0 = primaryHit.seg.bx - primaryHit.seg.ax;
+    const segDy0 = primaryHit.seg.by - primaryHit.seg.ay;
+    const segLen0 = Math.hypot(segDx0, segDy0) || 1;
+    const segIsNearVertical = Math.abs(segDy0) / segLen0 >= 0.990;
+    const segUpSign = segDx0 >= 0 ? -segDy0 / segLen0 : segDy0 / segLen0;
+    let hasTallVerticalWall = segIsNearVertical && segLen0 >= 24;
+    if (segIsNearVertical && !hasTallVerticalWall) {
+      for (let i = 0; i < segments.length; i++) {
+        const other = segments[i];
+        if (other.ghost || other.id === primaryHit.seg.id || other.strokeId !== primaryHit.seg.strokeId) {
+          continue;
+        }
+        if (Math.abs(other.id - primaryHit.seg.id) <= 2) {
+          const odx = other.bx - other.ax;
+          const ody = other.by - other.ay;
+          const olen = Math.hypot(odx, ody) || 1;
+          if (Math.abs(ody) / olen >= 0.965) {
+            hasTallVerticalWall = true;
+            break;
+          }
+        }
+      }
+    }
+    const isNearVerticalWall =
+      cruiseControl && hasTallVerticalWall && nx <= TUNING.CLIMB_WALL_STOP_NX && Math.abs(ny) < 0.145;
+
+    const kinkRad = cruiseControl ? computeSegmentKinkRad(primaryHit.seg, segments, ride) : 0;
+    const enteredNewSeg = primaryHit.seg.id !== ride.lastSegId;
+    const sameStroke = primaryHit.seg.strokeId === ride.lastStrokeId;
+    const isKinkedSeg = kinkRad > TUNING.SMOOTH_KINK_THRESHOLD_RAD;
+    const reversedSlope = ride.hasPrevSeg && sameStroke && ride.prevSegDy * (segDy0 / segLen0) < -0.04;
+    if (cruiseControl && !isNearVerticalWall && enteredNewSeg) {
+      if (isKinkedSeg && (reversedSlope || ride.jaggedStreak > 0)) {
+        ride.jaggedStreak =
+          sameStroke && prevAirTimeS <= 0.05
+            ? Math.min(10, ride.jaggedStreak + 1)
+            : reversedSlope
+              ? 1
+              : 0;
+        ride.smoothSegs = 0;
+      } else if (isKinkedSeg) {
+        ride.smoothSegs = 0;
+      } else {
+        ride.jaggedStreak = 0;
+        ride.smoothSegs = sameStroke ? Math.min(40, ride.smoothSegs + 1) : 1;
+      }
+    }
+    const isBumpyJagged = isKinkedSeg && ride.jaggedStreak >= 4;
+
+    let bounced = false;
+    let impactSpeed = 0;
+    const boostReady = simTimeS - traveler.lastContactTimeS >= 0.14;
+    if (vn < 0) {
+      impactSpeed = -vn;
+      const e = isNearVerticalWall
+        ? impactSpeed > 60
+          ? TUNING.WALL_REBOUND_RESTITUTION
+          : 0
+        : impactSpeed > TUNING.RESTITUTION_SPEED_THRESHOLD
+          ? TUNING.RIBBON_RESTITUTION
+          : 0;
+      bounced = e > 0;
+      traveler.vx -= (1 + e) * vn * nx;
+      traveler.vy -= (1 + e) * vn * ny;
+
+      if (cruiseControl) {
+        if (isNearVerticalWall && impactSpeed > 60) {
+          ride.smoothStreakS = 0;
+          ride.smoothSegs = 0;
+          ride.wallRollbackS = TUNING.ROLLBACK_FREE_DURATION_S;
+          ride.jaggedPenaltyS = 0;
+          ride.jaggedStreak = 0;
+        } else if (!isBumpyJagged) {
+          if (ny < -0.45 && nx >= -0.60) {
+            const minKeepFrac = nx >= -0.45 ? 0.88 : 0.78;
+            if (preVx > 0 && traveler.vx < preVx * minKeepFrac) {
+              traveler.vx = preVx * minKeepFrac;
+            }
+          } else if (preVx > 160 && bounced && nx < -0.60 && nx > -0.80) {
+            const scrub = Math.max(0.45, 1 + (nx + 0.35) * 0.65);
+            traveler.vx = Math.min(traveler.vx, preVx * scrub);
+          }
+        }
+      }
+    }
+
+    // Throw-and-Catch launch: 140ms cooldown prevents multi-substep rocket stacking
+    if (vn < 0 && !isNearVerticalWall && ny < -0.35 && boostReady) {
+      const segWhip = primaryHit.seg.whipVy ?? 0;
+      if (bounced) {
+        const whipBoost =
+          segWhip < -20
+            ? Math.min(TUNING.RIBBON_WHIP_TRANSFER_MAX, -segWhip * TUNING.RIBBON_WHIP_TRANSFER_K)
+            : 0;
+        const rampBoost =
+          sinTheta < -0.45
+            ? Math.min(TUNING.RIBBON_RAMP_LAUNCH_MAX, (-sinTheta - 0.45) * 340)
+            : 0;
+        const totalLift = whipBoost + rampBoost;
+        if (totalLift > 0) {
+          traveler.vx += Math.max(0, nx) * totalLift * 0.25;
+          traveler.vy += ny * totalLift;
+        }
+      } else {
+        if (segWhip < -35) {
+          const whipBoost = Math.min(
+            TUNING.RIBBON_WHIP_TRANSFER_MAX,
+            (-segWhip - 35) * TUNING.RIBBON_WHIP_TRANSFER_K,
+          );
+          traveler.vx += Math.max(0, nx) * whipBoost * 0.25;
+          traveler.vy += ny * whipBoost;
+        }
+        if (sinTheta < -0.45 && traveler.vx > 240 && traveler.vy > -370) {
+          const rampKick = Math.min(150, (-sinTheta - 0.45) * 320);
+          traveler.vy += ny * rampKick;
+        }
+      }
+    }
+
+    // Tangential acceleration along slope: smoothness is the gas pedal (up to 800 u/s) + true <= 80 deg climbing
+    const isSmoothGlide = cruiseControl && !isNearVerticalWall && !bounced && !isBumpyJagged;
+    if (cruiseControl) {
+      if (isNearVerticalWall) {
+        ride.smoothStreakS = 0;
+        ride.smoothSegs = 0;
+        ride.wallRollbackS = TUNING.ROLLBACK_FREE_DURATION_S;
+        ride.jaggedPenaltyS = 0;
+        ride.jaggedStreak = 0;
+      } else if (isBumpyJagged) {
+        ride.jaggedPenaltyS = 0.42;
+        ride.smoothStreakS = 0;
+        ride.smoothSegs = 0;
+        const kinkExcess = Math.min(1, (kinkRad - TUNING.SMOOTH_KINK_THRESHOLD_RAD) / 0.45);
+        const scrubFrac = Math.min(
+          0.45,
+          enteredNewSeg ? kinkExcess * TUNING.JAGGED_KINK_SCRUB_MAX : kinkExcess * 3.0 * dt,
+        );
+        if (scrubFrac > 0) {
+          const curVt = traveler.vx * tx + traveler.vy * ty;
+          const curVn = traveler.vx * nx + traveler.vy * ny;
+          let dampedVt = curVt * (1 - scrubFrac);
+          if (curVt > 110 && dampedVt < 110) dampedVt = 110;
+          traveler.vx = tx * dampedVt + nx * curVn;
+          traveler.vy = ty * dampedVt + ny * curVn;
+        }
+      } else if (isSmoothGlide) {
+        ride.jaggedPenaltyS = 0;
+        ride.smoothStreakS = isKinkedSeg
+          ? ride.smoothStreakS * 0.4
+          : Math.min(3.0, ride.smoothStreakS + dt);
+      } else {
+        ride.jaggedPenaltyS = 0;
+        ride.smoothStreakS = 0;
+        ride.smoothSegs = 0;
+      }
+    }
+
     const slopeGain = sinTheta > 0.05 ? TUNING.FORWARD_ASSIST_K * 1.55 : TUNING.FORWARD_ASSIST_K * 0.72;
     let assistAccel = Math.max(
       -TUNING.FORWARD_ASSIST_CAP,
@@ -690,14 +872,74 @@ export function stepPhysics(
     if (cruiseControl && assistAccel < 0 && traveler.vx <= TUNING.SOFT_MIN_VX) {
       assistAccel = 0;
     }
-    // Cancel downward gravity normal-projection lock on climbable uphill curves when recovering below SOFT_MIN_VX
-    if (cruiseControl && traveler.vx < TUNING.SOFT_MIN_VX && ny < -0.40 && nx > -0.80) {
-      const recoveryBoost = Math.max(0, TUNING.SOFT_MIN_VX - traveler.vx) * 2.8 + TUNING.VX_RECOVERY_ACCEL;
+
+    if (cruiseControl && isNearVerticalWall) {
+      assistAccel = 0;
+    } else if (cruiseControl && isBumpyJagged) {
+      assistAccel = sinTheta > 0.05 ? 0.5 * assistAccel : 0;
+    } else if (isSmoothGlide) {
+      const smoothRamp =
+        ride.smoothSegs >= 10 ? Math.max(0, Math.min(1, (ride.smoothStreakS - 0.36) / 0.24)) : 0;
+      const streakMult = smoothRamp * (1.85 + 1.55 * Math.min(1, ride.smoothStreakS / 1.3));
+      const vtNow = traveler.vx * tx + traveler.vy * ty;
+      if (sinTheta > 0.04) {
+        if (smoothRamp > 0) {
+          assistAccel = Math.min(
+            TUNING.FORWARD_ASSIST_CAP * 1.6,
+            assistAccel + TUNING.SMOOTH_SURF_ACCEL * streakMult,
+          );
+        }
+      } else if (sinTheta >= -0.16 && vtNow >= -20) {
+        if (smoothRamp > 0) {
+          assistAccel = Math.max(assistAccel, 0) + TUNING.SMOOTH_SURF_ACCEL * streakMult;
+        }
+      } else if (vtNow >= -20) {
+        const steepBlend =
+          segUpSign >= 0.80 && ride.smoothSegs >= 4
+            ? Math.max(0, Math.min(1, (-sinTheta - 0.80) / 0.06))
+            : 0;
+        const climbEngage = Math.max(smoothRamp, steepBlend);
+        if (climbEngage > 0) {
+          const climbScale = 0.45 + 0.55 * Math.max(0, 1 + sinTheta);
+          const drive =
+            TUNING.CLIMB_DRIVE_ACCEL *
+            (0.55 + 0.45 * Math.min(1.5, Math.max(0.75, streakMult))) *
+            climbScale;
+          const gravityCancel = (1 - TUNING.UPHILL_BRAKE_FACTOR) * TUNING.GRAVITY * (-sinTheta);
+          const fullClimb = Math.min(TUNING.FORWARD_ASSIST_CAP * 1.55, gravityCancel + drive);
+          assistAccel = assistAccel + (fullClimb - assistAccel) * climbEngage;
+        }
+      } else if (ride.wallRollbackS > 0) {
+        assistAccel = 0;
+      }
+    }
+
+    const climbRecoverOk =
+      isSmoothGlide && segUpSign >= 0.80 && ride.smoothSegs >= 4
+        ? ny < -0.15 && nx > TUNING.CLIMB_WALL_STOP_NX
+        : ny < -0.40 && nx > -0.80;
+    if (
+      cruiseControl &&
+      !isNearVerticalWall &&
+      !isBumpyJagged &&
+      ride.wallRollbackS <= 0 &&
+      traveler.vx < TUNING.SOFT_MIN_VX &&
+      climbRecoverOk
+    ) {
+      const recoveryBoost =
+        Math.max(0, TUNING.SOFT_MIN_VX - traveler.vx) * 2.8 + TUNING.VX_RECOVERY_ACCEL;
       assistAccel = Math.max(assistAccel, recoveryBoost);
     }
+
     traveler.vx += tx * assistAccel * dt;
     traveler.vy += ty * assistAccel * dt;
     if (traveler.vx > TUNING.MAX_VX) traveler.vx = TUNING.MAX_VX;
+
+    ride.lastSegId = primaryHit.seg.id;
+    ride.lastStrokeId = primaryHit.seg.strokeId;
+    ride.prevSegDx = segDx0 / segLen0;
+    ride.prevSegDy = segDy0 / segLen0;
+    ride.hasPrevSeg = true;
 
     // Advance remaining fraction of substep along resolved velocity
     const remT = 1 - earliestT;
@@ -741,7 +983,8 @@ export function stepPhysics(
       }
     }
 
-    // Re-clamp velocity after impulse
+    // Re-clamp horizontal gameplay ceiling & overall velocity after impulse
+    if (cruiseControl && traveler.vx > TUNING.MAX_VX) traveler.vx = TUNING.MAX_VX;
     const postSpdSq = traveler.vx * traveler.vx + traveler.vy * traveler.vy;
     if (postSpdSq > TUNING.MAX_SPEED * TUNING.MAX_SPEED) {
       const inv = TUNING.MAX_SPEED / Math.sqrt(postSpdSq);
@@ -774,8 +1017,20 @@ export function stepPhysics(
     // Free flight
     traveler.x = p1x;
     traveler.y = p1y;
-    // Slight angular inertia decay in air
+    // Slight angular inertia decay in air & gentle decay of smooth streak / jagged penalty
     traveler.omega *= Math.pow(0.92, dt * 60);
+    ride.airTimeS += dt;
+    ride.smoothStreakS *= Math.exp(-6.0 * dt);
+    if (ride.airTimeS > 0.06) {
+      ride.smoothSegs = 0;
+      ride.jaggedStreak = 0;
+    }
+    if (ride.airTimeS > 0.22) {
+      ride.wallRollbackS = 0;
+    }
+    ride.lastSegId = -1;
+    ride.hasPrevSeg = false;
+    ride.jaggedPenaltyS = Math.max(0, ride.jaggedPenaltyS - dt);
   }
 
   // Open-sky stratosphere soft altitude cap (-1200u): prevent escaping bounds without lethal ceiling death

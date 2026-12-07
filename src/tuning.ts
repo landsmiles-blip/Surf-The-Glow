@@ -102,12 +102,20 @@ export const TUNING = {
   BASE_VX: 460, // Organic momentum cruising baseline (D022)
   LAUNCH_START_VX: 340,
   LAUNCH_RAMP_DURATION_S: 0.9, // Crisp ramp from launch hover before full wave momentum
-  SOFT_MIN_VX: 250, // Gentle forward-recovery floor so ball never soft-locks at vx = 0 (D022)
-  MIN_VX: -110, // Allows brief physical rebound off steep walls before recovery nudge
-  MAX_VX: 760, // Exhilarating downhill wave surge ceiling
-  VX_RECOVERY_ACCEL: 420, // u/s^2 soft forward-recovery nudge below SOFT_MIN_VX
-  VX_CRUISE_STIFFNESS: 0.85, // Gentle baseline air/glide regulation so drawn curves govern speed
-  VX_SURGE_DECAY_STIFFNESS: 0.22, // Downhill speed surges linger smoothly through open-sky arcs
+  SOFT_MIN_VX: 250, // Gentle forward-recovery nudge when idle/airborne below cruise
+  MIN_VX: -480, // D023: allows genuine half-pipe backward roll down steep curves into curved troughs
+  MAX_VX: 800, // D023: smoothness-driven speed & downhill surge ceiling
+  VX_RECOVERY_ACCEL: 420, // u/s^2 gentle forward-recovery nudge
+  VX_CRUISE_STIFFNESS: 0.85, // Gentle airborne cruise regulation so drawn curves govern speed
+  VX_SURGE_DECAY_STIFFNESS: 0.22, // Smoothness surges linger cleanly through open-sky arcs
+  CLIMB_WALL_STOP_NX: -0.990, // D023: ~82 deg near-vertical wall cutoff (<= ~80 deg climbs cleanly)
+  WALL_REBOUND_RESTITUTION: 0.55, // Half-pipe rebound off >= 82 deg vertical walls
+  SMOOTH_KINK_THRESHOLD_RAD: 0.78, // ~44.7 deg alternating corner kink boundary (absorbs normal curves, scrubs jagged zigzags)
+  SMOOTH_SURF_ACCEL: 540, // D023: base tangential acceleration on smooth continuous curves
+  CLIMB_DRIVE_ACCEL: 420, // D023: smooth uphill tangential climb drive up to ~80 deg
+  UPHILL_BRAKE_FACTOR: 0.22, // Minimal uphill gravity drag so momentum climbs smoothly
+  JAGGED_KINK_SCRUB_MAX: 0.42, // Proportional tangential speed scrub on bumpy/jagged lines
+  ROLLBACK_FREE_DURATION_S: 1.8, // Unimpeded half-pipe roll-back window before anti-stall assist
   GRAVITY: 720, // Crisp athletic throw-and-catch arcs
   MAX_SPEED: 1400, // |v| <= 1400 u/s
   OPEN_SKY_MAX_Y: -1200, // Vertical open-sky stratosphere ceiling (zero ceiling death)
@@ -135,10 +143,10 @@ export const TUNING = {
   RIBBON_RAMP_LAUNCH_MAX: 185,
   FORWARD_ASSIST_K: 0.56, // Strong organic acceleration along smooth downward/rolling waves
   FORWARD_ASSIST_CAP: 520,
-  RIBBON_MAX_AGE: 1.55, // s (nimble quick-fading snake while keeping Class D H2′ safe)
-  RIBBON_FADE_START: 0.95, // s
+  RIBBON_MAX_AGE: 2.8, // s (D023 long sweeping curve persistence while keeping Class D H2′ safe)
+  RIBBON_FADE_START: 2.1, // s
   RIBBON_FLASH_BEFORE_DEATH: 0.15, // 150ms warning flash before deletion
-  RIBBON_SNAKE_MAX_ARC_U: 330, // Proportional agile snake length
+  RIBBON_SNAKE_MAX_ARC_U: 960, // D023: long sweeping continuous snake across mobile & 16:9 desktop
   MIN_SEGMENT_DIST: 7, // Tight agile vertex spacing
   SPAWN_CLEAR_MARGIN: 2,
   PLAYFIELD_CEILING_Y: 26, // Nominal corridor bound for D(L) / UI headroom

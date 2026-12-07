@@ -344,6 +344,159 @@ for (let i = 0; i < CLASS_F_TRIALS; i++) {
   if (!returnedBelowZero && traveler.y < 0) softReturnFailures++;
 }
 
+// ---------------------------------------------------------------------------
+// Class G: D023 True Climb (<=80 deg), Half-Pipe Roll-Back (>=82 deg), Smooth vs Jagged & 960u Snake
+// ---------------------------------------------------------------------------
+const buildPolylineSegs = (pts: Array<{ x: number; y: number }>, strokeId = 99): RibbonSegment[] => {
+  const segs: RibbonSegment[] = [];
+  for (let i = 0; i + 1 < pts.length; i++) {
+    segs.push({
+      id: i + 1,
+      strokeId,
+      ax: pts[i].x,
+      ay: pts[i].y,
+      bx: pts[i + 1].x,
+      by: pts[i + 1].y,
+      len: Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y),
+      age: 0,
+      ghost: false,
+      touched: false,
+    });
+  }
+  return segs;
+};
+
+// G1: Smooth climb up to ~78 deg
+const climbPts: Array<{ x: number; y: number }> = [
+  { x: 60, y: 700 },
+  { x: 130, y: 700 },
+  { x: 200, y: 700 },
+];
+const climbR = 260;
+for (let deg = 4; deg <= 78; deg += 4) {
+  const rad = (deg * Math.PI) / 180;
+  climbPts.push({ x: 200 + climbR * Math.sin(rad), y: 700 - climbR * (1 - Math.cos(rad)) });
+}
+const climbSegs = buildPolylineSegs(climbPts, 101);
+const climbTrav = makeTraveler(110, 700 - R_SUM, 460, 0);
+let climbMinY = climbTrav.y;
+let climbMinVy = 0;
+let climbMinVx = climbTrav.vx;
+for (let s = 0; s < 180; s++) {
+  stepPhysics(climbTrav, climbSegs, [], [], null, TUNING.FIXED_DT, {
+    cruiseControl: true,
+    useLaunchRamp: false,
+    checkBoundaries: false,
+    simTimeS: s * TUNING.FIXED_DT,
+  });
+  if (climbTrav.y < climbMinY) climbMinY = climbTrav.y;
+  if (climbTrav.vy < climbMinVy) climbMinVy = climbTrav.vy;
+  if (climbTrav.vx < climbMinVx) climbMinVx = climbTrav.vx;
+}
+const climbRiseU = Math.round(700 - R_SUM - climbMinY);
+const climb80DegOk = climbRiseU >= 180 && climbMinVy < -100 && climbMinVx >= 0;
+
+// G2: Half-pipe >=82 deg near-vertical wall rebound & momentum-preserving roll-back
+const pipePts: Array<{ x: number; y: number }> = [];
+const pipeR = 220;
+for (let deg = -68; deg <= 86; deg += 4) {
+  const rad = (deg * Math.PI) / 180;
+  pipePts.push({ x: 400 + pipeR * Math.sin(rad), y: 700 - pipeR * (1 - Math.cos(rad)) });
+}
+// Tall ~88 deg near-vertical half-pipe wall extension at the right end
+const lastPipe = pipePts[pipePts.length - 1];
+pipePts.push(
+  { x: lastPipe.x + 4, y: lastPipe.y - 120 },
+  { x: lastPipe.x + 8, y: lastPipe.y - 240 },
+);
+const pipeSegs = buildPolylineSegs(pipePts, 102);
+const pipeTrav = makeTraveler(360, 700 - R_SUM, 520, 0);
+let pipeMinVx = pipeTrav.vx;
+let sawNegative = false;
+let pipeMaxVxAfterRollback = -999;
+for (let s = 0; s < 540; s++) {
+  stepPhysics(pipeTrav, pipeSegs, [], [], null, TUNING.FIXED_DT, {
+    cruiseControl: true,
+    useLaunchRamp: false,
+    checkBoundaries: false,
+    simTimeS: s * TUNING.FIXED_DT,
+  });
+  if (pipeTrav.vx < pipeMinVx) pipeMinVx = pipeTrav.vx;
+  if (pipeTrav.vx < -100) sawNegative = true;
+  if (sawNegative && pipeTrav.vx > pipeMaxVxAfterRollback) {
+    pipeMaxVxAfterRollback = pipeTrav.vx;
+  }
+}
+const halfPipeRollbackOk = sawNegative && pipeMinVx < -120 && pipeMaxVxAfterRollback > 180;
+
+// G3: Smoothness acceleration vs jagged line scrub
+const smoothPts: Array<{ x: number; y: number }> = [];
+const jaggedPts: Array<{ x: number; y: number }> = [];
+for (let i = 0; i <= 90; i++) {
+  const x = 100 + i * 20;
+  // Gentle concave parabolic surf curve (~0 deg flat gliding smoothly into an ~8 deg rise)
+  const lift = i <= 15 ? 0 : Math.pow((i - 15) / 75, 1.6) * 75;
+  smoothPts.push({ x, y: 500 - lift });
+  jaggedPts.push({ x, y: 500 + (i % 2 === 0 ? -4.5 : 4.5) });
+}
+const smoothSegs = buildPolylineSegs(smoothPts, 103);
+const jaggedSegs = buildPolylineSegs(jaggedPts, 104);
+const smoothTrav = makeTraveler(120, 500 - R_SUM, 460, 0);
+const jaggedTrav = makeTraveler(120, 495.5 - R_SUM, 460, 0);
+let smoothPeakVx = smoothTrav.vx;
+for (let s = 0; s < 240; s++) {
+  stepPhysics(smoothTrav, smoothSegs, [], [], null, TUNING.FIXED_DT, {
+    cruiseControl: true,
+    useLaunchRamp: false,
+    checkBoundaries: false,
+    simTimeS: s * TUNING.FIXED_DT,
+  });
+  if (smoothTrav.vx > smoothPeakVx) smoothPeakVx = smoothTrav.vx;
+  stepPhysics(jaggedTrav, jaggedSegs, [], [], null, TUNING.FIXED_DT, {
+    cruiseControl: true,
+    useLaunchRamp: false,
+    checkBoundaries: false,
+    simTimeS: s * TUNING.FIXED_DT,
+  });
+}
+const downhillSegs = buildPolylineSegs(
+  Array.from({ length: 85 }, (_, i) => ({ x: 100 + i * 25, y: 300 + i * 8.5 })),
+  105,
+);
+const downTrav = makeTraveler(125, 300 + 8.5 - R_SUM - 2, 480, 160);
+let downhillPeakVx = downTrav.vx;
+for (let s = 0; s < 240; s++) {
+  stepPhysics(downTrav, downhillSegs, [], [], null, TUNING.FIXED_DT, {
+    cruiseControl: true,
+    useLaunchRamp: false,
+    checkBoundaries: false,
+    simTimeS: s * TUNING.FIXED_DT,
+  });
+  if (downTrav.vx > downhillPeakVx) downhillPeakVx = downTrav.vx;
+}
+const smoothVsJaggedOk =
+  smoothPeakVx >= 640 &&
+  downhillPeakVx >= 750 &&
+  smoothPeakVx - jaggedTrav.vx >= 150;
+
+// G4: Long sweeping 960u / 2.8s snake ribbon
+const longStore = new RibbonStore();
+const farTrav = makeTraveler(50, 420, 460, 0);
+longStore.beginStroke({ x: 100, y: 500 }, { x: 100, y: 500 }, 0);
+for (let x = 140; x <= 980; x += 40) {
+  longStore.addPoint({ x, y: 500 - Math.sin((x - 100) * 0.004) * 90 }, { x, y: 500 }, farTrav);
+}
+const longStroke = Array.from(longStore.strokes.values())[0];
+const arcBeforeFade = longStroke ? longStroke.arcLength : 0;
+longStore.update(2.2, farTrav);
+const segsAt22s = longStore.segments.length;
+longStore.update(0.7, farTrav);
+const segsAt29s = longStore.segments.length;
+const longSnakeRibbonOk =
+  arcBeforeFade >= 850 && segsAt22s > 0 && segsAt29s === 0;
+
+const d023Passed = climb80DegOk && halfPipeRollbackOk && smoothVsJaggedOk && longSnakeRibbonOk;
+
 const elapsedMs = Math.round(performance.now() - tStart);
 const passed =
   totalTrials === 100_000 &&
@@ -355,7 +508,8 @@ const passed =
   worstRestingRms <= 0.5 &&
   ceilingDeathFailures === 0 &&
   softCapViolationFailures === 0 &&
-  softReturnFailures === 0;
+  softReturnFailures === 0 &&
+  d023Passed;
 
 const report = {
   gate: "H2'",
@@ -381,6 +535,23 @@ const report = {
     softCapViolationFailures,
     softReturnFailures,
     elapsedMs,
+  },
+  d023Checks: {
+    climb80DegOk,
+    climbRiseU,
+    climbMinVy: Number(climbMinVy.toFixed(1)),
+    halfPipeRollbackOk,
+    pipeMinVx: Number(pipeMinVx.toFixed(1)),
+    pipeMaxVxAfterRollback: Number(pipeMaxVxAfterRollback.toFixed(1)),
+    smoothVsJaggedOk,
+    smoothPeakVx: Number(smoothPeakVx.toFixed(1)),
+    downhillPeakVx: Number(downhillPeakVx.toFixed(1)),
+    jaggedFinalVx: Number(jaggedTrav.vx.toFixed(1)),
+    longSnakeRibbonOk,
+    arcBeforeFade: Number(arcBeforeFade.toFixed(1)),
+    segsAt22s,
+    segsAt29s,
+    d023Passed,
   },
   thresholds: {
     tunnelingFailures: 0,
