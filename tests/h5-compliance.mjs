@@ -179,8 +179,16 @@ try {
 
     const padDirectlyBelow = L.padSlot.y >= L.playfield.y + L.playfield.h - 1;
     const fullWidthDeck = L.padActive.w / L.padSlot.w >= 0.9;
+    const fullScreenWidth =
+      Math.abs(L.playfield.w - vp.w) <= 2 && Math.abs(L.padSlot.w - vp.w) <= 2;
+    const unstretchedScale = Math.abs(L.worldScale - L.playfield.h / 1000) <= 0.005;
     const dprCapped = L.dpr <= 2 && snap.canvasWidth <= vp.w * 2 + 1 && snap.canvasHeight <= vp.h * 2 + 1;
-    const modeOk = L.mode === 'bottom-pad' && padDirectlyBelow && fullWidthDeck;
+    const modeOk =
+      L.mode === 'bottom-pad' &&
+      padDirectlyBelow &&
+      fullWidthDeck &&
+      fullScreenWidth &&
+      unstretchedScale;
 
     const hudCheck = await page.evaluate(({ vw, vh }) => {
       const noDimBadge = document.getElementById('hud-dim') === null;
@@ -212,6 +220,7 @@ try {
       mode: L.mode,
       dpr: L.dpr,
       canvasSize: `${snap.canvasWidth}x${snap.canvasHeight}`,
+      visibleWorldW: Number(L.visibleWorldW.toFixed(1)),
       padWidthRatio: Number((L.padActive.w / L.padSlot.w).toFixed(3)),
       travelerDiameterPx: Number(L.travelerDiameterPx.toFixed(1)),
       pfInBounds,
@@ -219,6 +228,8 @@ try {
       noOverlap,
       padDirectlyBelow,
       fullWidthDeck,
+      fullScreenWidth,
+      unstretchedScale,
       dprCapped,
       modeOk,
       hudInBounds: hudCheck.inBounds && hudCheck.noHudOverlap,
@@ -340,6 +351,65 @@ try {
   await page.keyboard.press('Escape');
   const dialogClosedByEsc = await page.evaluate(() => !document.getElementById('pause-dialog').open);
   const escDialogOk = dialogOpened && dialogClosedByEsc;
+
+  // Verify 1:1 horizontal screen-column pad alignment (16:9 zoomed & 9:16) + bird's-eye zoom-out
+  const verifyPadAlign = async (vpW, vpH, climbToZoom) => {
+    await page.setViewportSize({ width: vpW, height: vpH });
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.waitForFunction(() => Boolean(window.__SURF_THE_GLOW__?.bridge?.isGameReadySent));
+    const pad = await page.evaluate(() => window.__SURF_THE_GLOW__.controller.getStateSnapshot().layout.padActive);
+    let minZoomObserved = 1;
+    if (climbToZoom) {
+      // Draw a compact (~285u <= 330u max arc) steep launch ramp directly under the ball so it climbs above y = 340u and triggers dynamic zoom-out
+      const snap0 = await page.evaluate(() => window.__SURF_THE_GLOW__.controller.getStateSnapshot());
+      const ballPx = snap0.layout.playfield.x + (snap0.travelerX - snap0.cameraX) * snap0.effectiveScale;
+      const sx = ballPx + 4;
+      const sy = pad.y + pad.h * 0.53;
+      const ex = ballPx + 95;
+      const ey = pad.y + pad.h * 0.28;
+      await page.mouse.move(sx, sy);
+      await page.mouse.down();
+      await page.mouse.move(ex, ey, { steps: 6 });
+      await page.mouse.up();
+      for (let t = 0; t < 6; t++) {
+        await page.waitForTimeout(80);
+        const zSnap = await page.evaluate(() => window.__SURF_THE_GLOW__.controller.getStateSnapshot());
+        if (zSnap.cameraZoom < minZoomObserved) minZoomObserved = zSnap.cameraZoom;
+      }
+    } else {
+      // Start active run on 9x16 so hover alignment is verified while camera is scrolling
+      await page.mouse.move(pad.x + pad.w * 0.25, pad.y + pad.h * 0.55);
+      await page.mouse.down();
+      await page.mouse.move(pad.x + pad.w * 0.45, pad.y + pad.h * 0.42, { steps: 6 });
+      await page.mouse.up();
+      await page.waitForTimeout(180);
+    }
+    const probeX = pad.x + pad.w * 0.68;
+    const probeY = pad.y + pad.h * 0.48;
+    await page.mouse.move(probeX, probeY);
+    await page.waitForTimeout(160);
+    const snap = await page.evaluate(() => window.__SURF_THE_GLOW__.controller.getStateSnapshot());
+    if (snap.cameraZoom < minZoomObserved) minZoomObserved = snap.cameraZoom;
+    const projectedX =
+      snap.cursorEcho && typeof snap.cameraX === 'number'
+        ? snap.layout.playfield.x + (snap.cursorEcho.worldX - snap.cameraX) * snap.effectiveScale
+        : null;
+    const deltaX = projectedX === null ? 999 : Math.abs(projectedX - probeX);
+    return {
+      viewport: `${vpW}x${vpH}`,
+      probeX: Number(probeX.toFixed(1)),
+      projectedX: projectedX === null ? null : Number(projectedX.toFixed(2)),
+      deltaX: Number(deltaX.toFixed(2)),
+      minZoomObserved: Number(minZoomObserved.toFixed(3)),
+      alignOk: deltaX <= 2.5,
+      zoomOk: !climbToZoom || minZoomObserved < 0.99,
+    };
+  };
+
+  const padAlign16x9 = await verifyPadAlign(1280, 720, true);
+  const padAlign9x16 = await verifyPadAlign(390, 844, false);
+  const zoomedPadAlignOk =
+    padAlign16x9.alignOk && padAlign16x9.zoomOk && padAlign9x16.alignOk;
 
   await ctx.close();
 
@@ -464,6 +534,7 @@ try {
     roundTripOk &&
     midRunResizeOk &&
     escDialogOk &&
+    zoomedPadAlignOk &&
     adComplianceOk;
 
   const report = {
@@ -502,6 +573,11 @@ try {
       finalSave: roundTripSave,
     },
     escDialogOk,
+    zoomedPadAlign: {
+      desktop16x9: padAlign16x9,
+      mobile9x16: padAlign9x16,
+      passed: zoomedPadAlignOk,
+    },
     adCompliance: {
       ...adCompliance,
       portraitVictoryFit: portraitVictoryFit.insideOverlay,

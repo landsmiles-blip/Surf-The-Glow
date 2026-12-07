@@ -89,6 +89,8 @@ interface LevelValidationRow {
   lengthM: number;
   hazardCount: number;
   meanNsim: number;
+  stationaryShare: number;
+  projectileCount: number;
   signatureSetPieceCount: number;
   maxHazardFootprintU: number;
   lanternCount: number;
@@ -178,6 +180,7 @@ const realmTransitionRows = REALMS.map((r, i) => {
   const deltaHue = Number(circularHueDiff(hueA, hueB).toFixed(1));
   const materialChanged = r.hazardMaterial !== next.hazardMaterial;
   const redTelegraph = r.telegraphColor.toUpperCase() === '#FF4E5B';
+  const goldShards = r.shardFill.toUpperCase() === '#FFD700';
   return {
     fromLevel: r.levelId,
     toLevel: next.levelId,
@@ -186,12 +189,14 @@ const realmTransitionRows = REALMS.map((r, i) => {
     deltaHue,
     materialChanged,
     redTelegraph,
-    passed: deltaHue >= 60 && materialChanged && redTelegraph,
+    goldShards,
+    passed: deltaHue >= 60 && materialChanged && redTelegraph && goldShards,
   };
 });
 const interleavedThemesPassed =
   realmTransitionRows.every((row) => row.passed) &&
-  BONUS_RIFT_PALETTE.telegraphColor.toUpperCase() === '#FF4E5B';
+  BONUS_RIFT_PALETTE.telegraphColor.toUpperCase() === '#FF4E5B' &&
+  BONUS_RIFT_PALETTE.shardFill.toUpperCase() === '#FFD700';
 
 // 2. Handcrafted Levels 1–20: Compute D(L) + Open-Sky + Compact Footprints + 200-trial noisy-bot
 const TRIALS_PER_LEVEL = 200;
@@ -246,6 +251,8 @@ for (let L = 1; L <= TUNING.HANDCRAFTED_LEVEL_COUNT; L++) {
   const clearancePassed = m.minClearanceRatio >= TUNING.MIN_CLEARANCE_RATIO;
   const bandPassed = passRatePct >= band[0] && passRatePct <= band[1] && passRatePct >= 15;
 
+  const stationaryShare = Number((1 - m.dynamicShare).toFixed(3));
+  const projectileCount = baseLvl.hazards.filter((h) => h.kind === 'orb' || h.kind === 'comet').length;
   const minRunwayReq = L === 1 ? TUNING.ONBOARDING_SAFE_M : TUNING.RUNWAY_SAFE_M;
   const openSkyOk =
     m.levelOpenSkyPct >= TUNING.OPEN_SKY_MIN_LEVEL_PCT &&
@@ -256,13 +263,22 @@ for (let L = 1; L <= TUNING.HANDCRAFTED_LEVEL_COUNT; L++) {
   const lanternOk = L === 1 ? lanternCount >= 1 : lanternCount === 2;
   const shardClearOk = minShardClearanceU >= 56;
   const nSimOk = L === 1 || meanNsim >= 2.0;
+  const stationaryOk = stationaryShare >= TUNING.STATIONARY_MIN_SHARE && projectileCount === 0;
   const noChurnWall =
     earlyDeathUnder5sPct <= 10.0 &&
     maxSingleHazardRunKillPct <= 25.0 &&
     (m.stage < 3 || maxSingleHazardDeathSharePct <= 40.0);
 
   const d017Passed =
-    openSkyOk && sigCountOk && compactOk && runwayOk && lanternOk && shardClearOk && nSimOk && noChurnWall;
+    openSkyOk &&
+    sigCountOk &&
+    compactOk &&
+    runwayOk &&
+    lanternOk &&
+    shardClearOk &&
+    nSimOk &&
+    stationaryOk &&
+    noChurnWall;
   const realm = REALMS[L - 1];
 
   levelRows.push({
@@ -273,6 +289,8 @@ for (let L = 1; L <= TUNING.HANDCRAFTED_LEVEL_COUNT; L++) {
     lengthM: m.lengthM,
     hazardCount: m.hazardCount,
     meanNsim,
+    stationaryShare,
+    projectileCount,
     signatureSetPieceCount: m.signatureSetPieceCount,
     maxHazardFootprintU: Number(maxHazardFootprintU.toFixed(1)),
     lanternCount,
@@ -522,6 +540,8 @@ const report = {
     ),
     maxEarlyDeathUnder5sPct: Math.max(...levelRows.map((r) => r.earlyDeathUnder5sPct)),
     maxSingleHazardRunKillPct: Math.max(...levelRows.map((r) => r.maxSingleHazardRunKillPct)),
+    minStationaryShare: Math.min(...levelRows.map((r) => r.stationaryShare)),
+    totalProjectileCount: levelRows.reduce((s, r) => s + r.projectileCount, 0),
     minMeanNsimL2Plus: Math.min(...levelRows.filter((r) => r.levelNumber >= 2).map((r) => r.meanNsim)),
     maxMeanNsimL2Plus: Math.max(...levelRows.filter((r) => r.levelNumber >= 2).map((r) => r.meanNsim)),
     minAdjacentHueJumpDeg: Math.min(...realmTransitionRows.slice(0, 19).map((r) => r.deltaHue)),

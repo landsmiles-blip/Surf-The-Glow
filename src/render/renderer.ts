@@ -37,6 +37,7 @@ export interface RenderState {
   alpha: number; // Render interpolation alpha in [0, 1]
   cameraX: number;
   cameraY: number;
+  cameraZoom?: number;
   shakeX: number;
   shakeY: number;
   traveler: TravelerState;
@@ -519,63 +520,74 @@ export class RiftlineRenderer {
   ): void {
     const palette = state.realm ?? getDimensionPalette(state.levelNumber, state.isBonusRift);
     this.ensureRealmSprites(palette);
-    const { viewportW, viewportH, playfield, worldScale } = layout;
+    const { viewportW, viewportH, playfield } = layout;
     const stageRect = this.getStageRect(layout);
+    const zoom = Math.max(TUNING.CAMERA_MIN_ZOOM, Math.min(1, state.cameraZoom ?? 1));
+    const viewScale = layout.worldScale * zoom;
+    const viewLayout: LayoutMetrics =
+      Math.abs(zoom - 1) < 1e-4
+        ? layout
+        : {
+            ...layout,
+            worldScale: viewScale,
+            visibleWorldW: playfield.w / viewScale,
+            visibleWorldH: playfield.h / viewScale,
+          };
 
-    // 1. Ambient Outer Backdrop & Atmospheric Desktop Pillarboxes
+    // 1. Ambient Outer Backdrop
     this.drawAmbientBackdrop(ctx, viewportW, viewportH, stageRect, state, palette);
 
-    // 2. Clipped Playfield (constant 720u x 1000u visible world)
+    // 2. Clipped Full-Screen Playfield (fixed vertical WORLD_HEIGHT = 1000u zoomed dynamically on climb)
     ctx.save();
     ctx.beginPath();
     ctx.rect(playfield.x, playfield.y, playfield.w, playfield.h);
     ctx.clip();
 
-    this.drawSkyAndParallax(ctx, layout, state, palette);
+    this.drawSkyAndParallax(ctx, viewLayout, state, palette);
 
     // Camera shake inside playfield world space
     ctx.save();
-    ctx.translate(state.shakeX * worldScale, state.shakeY * worldScale);
+    ctx.translate(state.shakeX * viewScale, state.shakeY * viewScale);
 
-    this.drawMilestoneLines(ctx, layout, state);
+    this.drawMilestoneLines(ctx, viewLayout, state);
 
     if (state.levelNumber === 1 && !state.isBonusRift && state.currentDistanceM < TUNING.ONBOARDING_SAFE_M) {
-      this.drawOnboardingWorldHint(ctx, layout, state);
+      this.drawOnboardingWorldHint(ctx, viewLayout, state);
     }
 
-    this.drawPlayfieldBounds(ctx, layout, state.cameraY, palette.ribbonGlow);
-    this.drawPortal(ctx, layout, state, palette);
-    this.drawShards(ctx, layout, state, palette);
-    this.drawFlyingShards(ctx, layout, state);
-    this.drawLanterns(ctx, layout, state, palette);
+    this.drawPlayfieldBounds(ctx, viewLayout, state.cameraY, palette.ribbonGlow);
+    this.drawPortal(ctx, viewLayout, state, palette);
+    this.drawShards(ctx, viewLayout, state, palette);
+    this.drawFlyingShards(ctx, viewLayout, state);
+    this.drawLanterns(ctx, viewLayout, state, palette);
 
     // Calligraphic Tapered Light Ribbon (raw physics segments rendered via Chaikin + Catmull-Rom + crisp dark drop-shadow)
-    this.drawRibbons(ctx, layout, state, palette);
+    this.drawRibbons(ctx, viewLayout, state, palette);
 
-    // Compact floating high-contrast hazards
-    this.drawHazards(ctx, layout, state, palette);
+    // Shouting complementary stationary compact clusters
+    this.drawHazards(ctx, viewLayout, state, palette);
 
     // Velocity-reactive wake + Hollow Luminous Astral Ring + Rescued Firefly Wisps
     if (state.phase !== 'dead') {
-      this.drawTravelerTrail(ctx, layout, state, palette);
-      this.drawWisps(ctx, layout, state);
-      this.drawTraveler(ctx, layout, state, palette);
+      this.drawTravelerTrail(ctx, viewLayout, state, palette);
+      this.drawWisps(ctx, viewLayout, state);
+      this.drawTraveler(ctx, viewLayout, state, palette);
     }
 
     // World-space particles, shock rings, and crisp +1 score popups
-    this.drawParticles(ctx, layout, state);
-    this.drawFloatingTexts(ctx, layout, state);
+    this.drawParticles(ctx, viewLayout, state);
+    this.drawFloatingTexts(ctx, viewLayout, state);
 
     // Mandatory playfield cursor echo (C2.5)
     if (state.cursorEcho && (state.phase === 'playing' || state.phase === 'ready')) {
-      this.drawCursorEcho(ctx, layout, state, palette);
+      this.drawCursorEcho(ctx, viewLayout, state, palette);
     }
 
     ctx.restore(); // end camera shake
 
-    // Right-edge dynamic scaling warning chevrons + top-edge off-screen sky altitude chevron
-    this.drawTelegraphs(ctx, layout, state, palette);
-    this.drawOffscreenSkyChevron(ctx, layout, state, palette);
+    // Right-edge dynamic warning chevrons + top-edge off-screen sky altitude chevron
+    this.drawTelegraphs(ctx, viewLayout, state, palette);
+    this.drawOffscreenSkyChevron(ctx, viewLayout, state, palette);
     if ((state.flowActiveS ?? 0) > 0 && state.phase === 'playing') {
       this.drawFlowSpeedlines(ctx, layout, state);
     }
@@ -1787,7 +1799,7 @@ export class RiftlineRenderer {
     const mat = palette.hazardMaterial;
 
     for (const h of state.hazards) {
-      if (h.x < state.cameraX - 240 || h.x > state.cameraX + TUNING.WORLD_WIDTH + 240) {
+      if (h.x < state.cameraX - 240 || h.x > state.cameraX + layout.visibleWorldW + 240) {
         continue;
       }
       const pos = worldToScreen(h.x, h.y, state.cameraX, layout, state.cameraY);
@@ -1824,15 +1836,9 @@ export class RiftlineRenderer {
                 : Math.min(w, ht) * 0.26;
 
           const bodyGrad = ctx.createLinearGradient(-hw, -hh, hw, hh);
-          if (mat === 'neon_prism') {
-            bodyGrad.addColorStop(0, palette.hazardFill);
-            bodyGrad.addColorStop(0.55, palette.ambientOuter);
-            bodyGrad.addColorStop(1, palette.hazardFill);
-          } else {
-            bodyGrad.addColorStop(0, '#FFFFFF');
-            bodyGrad.addColorStop(0.45, palette.hazardFill);
-            bodyGrad.addColorStop(1, lerpHexColor(palette.hazardFill, palette.hazardAccent, 0.22));
-          }
+          bodyGrad.addColorStop(0, palette.hazardAccent);
+          bodyGrad.addColorStop(0.35, palette.hazardFill);
+          bodyGrad.addColorStop(1, lerpHexColor(palette.hazardFill, palette.ambientOuter, 0.14));
           ctx.fillStyle = bodyGrad;
 
           ctx.beginPath();
@@ -1938,15 +1944,9 @@ export class RiftlineRenderer {
           const rad = Math.min(arm * 0.36, 11 * layout.worldScale);
 
           const jellyGrad = ctx.createLinearGradient(-hw, -hh, hw, hh);
-          if (mat === 'neon_prism') {
-            jellyGrad.addColorStop(0, palette.hazardFill);
-            jellyGrad.addColorStop(0.55, palette.ambientOuter);
-            jellyGrad.addColorStop(1, palette.hazardFill);
-          } else {
-            jellyGrad.addColorStop(0, '#FFFFFF');
-            jellyGrad.addColorStop(0.5, palette.hazardFill);
-            jellyGrad.addColorStop(1, lerpHexColor(palette.hazardFill, palette.hazardAccent, 0.24));
-          }
+          jellyGrad.addColorStop(0, palette.hazardAccent);
+          jellyGrad.addColorStop(0.35, palette.hazardFill);
+          jellyGrad.addColorStop(1, lerpHexColor(palette.hazardFill, palette.ambientOuter, 0.14));
           ctx.fillStyle = jellyGrad;
 
           ctx.beginPath();
@@ -2177,15 +2177,9 @@ export class RiftlineRenderer {
           const tipY = dir * ht;
 
           const spireGrad = ctx.createLinearGradient(-hw, 0, hw, tipY);
-          if (mat === 'neon_prism') {
-            spireGrad.addColorStop(0, palette.ambientOuter);
-            spireGrad.addColorStop(0.55, palette.hazardFill);
-            spireGrad.addColorStop(1, palette.ambientOuter);
-          } else {
-            spireGrad.addColorStop(0, '#FFFFFF');
-            spireGrad.addColorStop(0.55, palette.hazardFill);
-            spireGrad.addColorStop(1, lerpHexColor(palette.hazardFill, palette.hazardRim, 0.24));
-          }
+          spireGrad.addColorStop(0, palette.hazardAccent);
+          spireGrad.addColorStop(0.4, palette.hazardFill);
+          spireGrad.addColorStop(1, lerpHexColor(palette.hazardFill, palette.ambientOuter, 0.16));
           ctx.fillStyle = spireGrad;
 
           ctx.beginPath();
@@ -2418,16 +2412,10 @@ export class RiftlineRenderer {
             ctx.rotate(bladeAngle);
 
           const wingGrad = ctx.createLinearGradient(-halfLen, 0, halfLen, 0);
-          if (mat === 'neon_prism') {
-            wingGrad.addColorStop(0, palette.hazardFill);
-            wingGrad.addColorStop(0.5, palette.ambientOuter);
-            wingGrad.addColorStop(1, palette.hazardFill);
-          } else {
-            wingGrad.addColorStop(0, '#FFFFFF');
-            wingGrad.addColorStop(0.5, palette.hazardFill);
-            wingGrad.addColorStop(1, lerpHexColor(palette.hazardFill, palette.hazardRim, 0.16));
-          }
-            ctx.fillStyle = wingGrad;
+          wingGrad.addColorStop(0, palette.hazardAccent);
+          wingGrad.addColorStop(0.4, palette.hazardFill);
+          wingGrad.addColorStop(1, lerpHexColor(palette.hazardFill, palette.ambientOuter, 0.14));
+          ctx.fillStyle = wingGrad;
 
             ctx.beginPath();
             ctx.moveTo(-halfLen, 0);
@@ -2531,15 +2519,9 @@ export class RiftlineRenderer {
           const tip = halfThick * 0.85;
 
           const pinGrad = ctx.createRadialGradient(0, 0, halfThick * 0.4, 0, 0, halfLen);
-          if (mat === 'neon_prism') {
-            pinGrad.addColorStop(0, palette.hazardFill);
-            pinGrad.addColorStop(0.55, palette.ambientOuter);
-            pinGrad.addColorStop(1, palette.hazardFill);
-          } else {
-            pinGrad.addColorStop(0, '#FFFFFF');
-            pinGrad.addColorStop(0.65, palette.hazardFill);
-            pinGrad.addColorStop(1, lerpHexColor(palette.hazardFill, palette.hazardRim, 0.15));
-          }
+          pinGrad.addColorStop(0, palette.hazardAccent);
+          pinGrad.addColorStop(0.5, palette.hazardFill);
+          pinGrad.addColorStop(1, lerpHexColor(palette.hazardFill, palette.ambientOuter, 0.14));
           ctx.fillStyle = pinGrad;
 
           ctx.beginPath();
@@ -2646,21 +2628,26 @@ export class RiftlineRenderer {
     state: RenderState,
     palette: RealmPalette,
   ): void {
+    void palette;
     for (const s of state.shards) {
       if (s.collected) continue;
-      if (s.x < state.cameraX - 40 || s.x > state.cameraX + TUNING.WORLD_WIDTH + 40) {
+      if (s.x < state.cameraX - 40 || s.x > state.cameraX + layout.visibleWorldW + 40) {
         continue;
       }
       const pos = worldToScreen(s.x, s.y, state.cameraX, layout, state.cameraY);
       const r =
-        s.radius * layout.worldScale * (0.92 + 0.1 * Math.sin(state.simTimeS * 5 + s.pulsePhase));
+        s.radius * layout.worldScale * (0.94 + 0.1 * Math.sin(state.simTimeS * 5 + s.pulsePhase));
       ctx.save();
       ctx.translate(pos.x, pos.y);
       ctx.rotate(state.simTimeS * 1.4 + s.pulsePhase);
-      ctx.shadowColor = 'rgba(8, 18, 32, 0.45)';
-      ctx.shadowBlur = 8;
-      ctx.fillStyle = palette.shardFill;
-      ctx.strokeStyle = palette.shardRim;
+      ctx.shadowColor = 'rgba(255, 196, 0, 0.55)';
+      ctx.shadowBlur = 10;
+      const goldGrad = ctx.createLinearGradient(-r, -r, r, r);
+      goldGrad.addColorStop(0, '#FFE866');
+      goldGrad.addColorStop(0.5, '#FFD700');
+      goldGrad.addColorStop(1, '#FFB800');
+      ctx.fillStyle = goldGrad;
+      ctx.strokeStyle = '#8C4F00';
       ctx.lineWidth = Math.max(1.5, 2 * layout.worldScale);
       ctx.beginPath();
       ctx.moveTo(0, -r);
@@ -2673,7 +2660,7 @@ export class RiftlineRenderer {
 
       // Inner crystal glint
       ctx.shadowBlur = 0;
-      ctx.fillStyle = '#FFFFFF';
+      ctx.fillStyle = '#FFF9CC';
       ctx.beginPath();
       ctx.moveTo(0, -r * 0.45);
       ctx.lineTo(r * 0.3, 0);
@@ -2699,7 +2686,7 @@ export class RiftlineRenderer {
 
     for (const l of lanterns) {
       if (l.rescued) continue;
-      if (l.x < state.cameraX - 80 || l.x > state.cameraX + TUNING.WORLD_WIDTH + 80) {
+      if (l.x < state.cameraX - 80 || l.x > state.cameraX + layout.visibleWorldW + 80) {
         continue;
       }
       const bobY = Math.sin(state.simTimeS * 3.1 + l.pulsePhase) * 6;
@@ -2825,7 +2812,7 @@ export class RiftlineRenderer {
     palette: RealmPalette,
   ): void {
     const p = state.portal;
-    if (p.x < state.cameraX - 240 || p.x > state.cameraX + TUNING.WORLD_WIDTH + 240) {
+    if (p.x < state.cameraX - 240 || p.x > state.cameraX + layout.visibleWorldW + 240) {
       return;
     }
     const { playfield, worldScale } = layout;
@@ -3463,15 +3450,15 @@ export class RiftlineRenderer {
     state: RenderState,
     palette: RealmPalette,
   ): void {
-    const rightEdgeWorld = state.cameraX + TUNING.WORLD_WIDTH;
-    const leadDist = TUNING.BASE_VX * TUNING.TELEGRAPH_LEAD_S;
+    const rightEdgeWorld = state.cameraX + layout.visibleWorldW;
+    const leadDist = Math.max(TUNING.BASE_VX, state.traveler.vx) * TUNING.TELEGRAPH_LEAD_S;
     const minSy = layout.playfield.y + 28;
     const maxSy = layout.playfield.y + layout.playfield.h - 42;
 
     for (const h of state.hazards) {
       const distAhead = h.x - h.width * 0.5 - rightEdgeWorld;
       const effLead = leadDist + Math.max(0, -h.vx) * TUNING.TELEGRAPH_LEAD_S;
-      const maxWindow = h.kind === 'comet' ? effLead * 1.45 : effLead;
+      const maxWindow = effLead;
       if (distAhead <= 0 || distAhead > maxWindow) continue;
 
       let visualY = h.y;

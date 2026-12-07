@@ -16,12 +16,16 @@ export interface LayoutMetrics {
   mode: LayoutMode;
   /** Retained for save-schema compatibility; bottom pad is always centered below playfield */
   leftHandPad: boolean;
-  /** Centered vertical arcade stage rectangle in CSS pixels */
+  /** Full-screen adaptive stage rectangle in CSS pixels */
   stage: Rect;
-  /** Playfield rectangle in CSS pixels showing the constant 720x1000 world */
+  /** Full-width top 72% playfield rectangle in CSS pixels */
   playfield: Rect;
-  /** CSS pixels per world unit inside the playfield */
+  /** Base CSS pixels per world unit (fixed vertical scale: playfield.h / WORLD_HEIGHT) */
   worldScale: number;
+  /** Base unzoomed visible world width (expands cleanly with aspect ratio, zero stretching) */
+  visibleWorldW: number;
+  /** Base unzoomed visible world height (locked to WORLD_HEIGHT = 1000u) */
+  visibleWorldH: number;
   /** Outer translucent pad slot rectangle directly below playfield */
   padSlot: Rect;
   /** Generous horizontal drawing deck inside padSlot (~94% width x ~88% height) */
@@ -39,6 +43,15 @@ export interface LayoutMetrics {
   travelerDiameterPx: number;
 }
 
+export interface CameraFrame {
+  cameraX: number;
+  targetCameraY: number;
+  visibleWorldW: number;
+  visibleWorldH: number;
+  effectiveScale: number;
+  zoom: number;
+}
+
 export interface MappedPointer {
   worldX: number;
   worldY: number;
@@ -48,9 +61,6 @@ export interface MappedPointer {
   inPadSlot: boolean;
   inPlayfield: boolean;
 }
-
-const MAP_WORLD_W = TUNING.PAD_MAP_REL_X_MAX - TUNING.PAD_MAP_REL_X_MIN; // 568u
-const MAP_WORLD_H = TUNING.PAD_MAP_Y_MAX - TUNING.PAD_MAP_Y_MIN; // 840u
 
 export function computeLayout(
   viewportW: number,
@@ -62,50 +72,35 @@ export function computeLayout(
   const safeH = Math.max(240, Math.floor(viewportH));
   const dpr = Math.min(TUNING.MAX_DPR, Math.max(1, rawDpr));
 
-  // Director Override D011: Always render a centered vertical arcade stage
-  // with the full-width indirect pad directly below the playfield.
-  const aspect = safeW / safeH;
-  let stageW = safeW;
-  if (aspect > TUNING.STAGE_WIDE_ASPECT_THRESHOLD) {
-    const widthRatio =
-      safeH <= TUNING.STAGE_SHORT_HEIGHT_THRESHOLD_PX
-        ? TUNING.STAGE_SHORT_HEIGHT_WIDTH_RATIO
-        : TUNING.STAGE_HEIGHT_WIDTH_RATIO;
-    stageW = Math.min(safeW, Math.round(safeH * widthRatio));
-  }
-
+  // D022: Full-Screen Adaptive Viewport on ALL aspect ratios (16:9, 1:1, 9:16).
+  // Top 72% full-width playfield + bottom 28% full-width translucent drawing pad;
+  // fixed vertical scale (WORLD_HEIGHT = 1000u) lets horizontal view expand without stretching.
   const stage: Rect = {
-    x: (safeW - stageW) * 0.5,
+    x: 0,
     y: 0,
-    w: stageW,
+    w: safeW,
     h: safeH,
   };
 
-  // Top 72% of stage hosts the constant 720u x 1000u playfield
-  const pfSlotH = Math.floor(stage.h * TUNING.STAGE_PLAYFIELD_FRACTION);
-  const worldScale = Math.min(
-    stage.w / TUNING.WORLD_WIDTH,
-    pfSlotH / TUNING.WORLD_HEIGHT,
-  );
-  const pfW = TUNING.WORLD_WIDTH * worldScale;
-  const pfH = TUNING.WORLD_HEIGHT * worldScale;
+  const pfH = Math.floor(stage.h * TUNING.STAGE_PLAYFIELD_FRACTION);
+  const worldScale = pfH / TUNING.WORLD_HEIGHT;
   const playfield: Rect = {
-    x: stage.x + (stage.w - pfW) * 0.5,
-    y: stage.y + (pfSlotH - pfH), // Flush to luminous horizon bar; gives top HUD headroom on tall phones
-    w: pfW,
+    x: 0,
+    y: 0,
+    w: safeW,
     h: pfH,
   };
+  const visibleWorldH = TUNING.WORLD_HEIGHT;
+  const visibleWorldW = safeW / worldScale;
 
-  // Pad slot sits directly below playfield, spanning full stage width and remaining ~28% height
   const padY = playfield.y + playfield.h;
   const padSlot: Rect = {
-    x: stage.x,
+    x: 0,
     y: padY,
-    w: stage.w,
-    h: stage.y + stage.h - padY,
+    w: safeW,
+    h: stage.h - padY,
   };
 
-  // Generous horizontal drawing deck (~94% of padSlot.w x ~88% of padSlot.h)
   const actW = padSlot.w * TUNING.PAD_ACTIVE_WIDTH_FRACTION;
   const actH = padSlot.h * TUNING.PAD_ACTIVE_HEIGHT_FRACTION;
   const padActive: Rect = {
@@ -115,8 +110,10 @@ export function computeLayout(
     h: actH,
   };
 
-  const worldUnitsPerPadPxX = MAP_WORLD_W / padActive.w;
-  const worldUnitsPerPadPxY = MAP_WORLD_H / padActive.h;
+  const mapWorldW = visibleWorldW;
+  const mapWorldH = TUNING.PAD_MAP_Y_MAX - TUNING.PAD_MAP_Y_MIN;
+  const worldUnitsPerPadPxX = mapWorldW / padActive.w;
+  const worldUnitsPerPadPxY = mapWorldH / padActive.h;
   const anisotropy = worldUnitsPerPadPxY / worldUnitsPerPadPxX;
 
   return {
@@ -128,13 +125,15 @@ export function computeLayout(
     stage,
     playfield,
     worldScale,
+    visibleWorldW,
+    visibleWorldH,
     padSlot,
     padActive,
     worldUnitsPerPadPxX,
     worldUnitsPerPadPxY,
     anisotropy,
-    mapWorldW: MAP_WORLD_W,
-    mapWorldH: MAP_WORLD_H,
+    mapWorldW,
+    mapWorldH,
     travelerDiameterPx: TUNING.TRAVELER_RADIUS * 2 * worldScale,
   };
 }
@@ -144,9 +143,41 @@ export function pointInRect(x: number, y: number, r: Rect): boolean {
 }
 
 /**
- * Map CSS pointer coordinates in the indirect pad to exact world coordinates (D011, D018).
- * Pad X strictly maps to [travelerX - 50u, travelerX + 518u] (0% dead width).
- * Pad Y shifts 1:1 with cameraY (`padShiftY = cameraY`) so the top of the pad always reaches the top of the sky.
+ * Compute D022 active zoomed world window anchored cleanly to traveler position.
+ * As cameraZoom decreases from 1.0 -> 0.52, the floor remains anchored near bottom while overhead sky opens.
+ */
+export function computeCameraFrame(
+  travelerX: number,
+  travelerY: number,
+  cameraZoom: number,
+  layout: LayoutMetrics,
+): CameraFrame {
+  const zoom = Math.max(TUNING.CAMERA_MIN_ZOOM, Math.min(1, cameraZoom));
+  const effectiveScale = layout.worldScale * zoom;
+  const visibleWorldW = layout.playfield.w / effectiveScale;
+  const visibleWorldH = layout.playfield.h / effectiveScale;
+  const anchorWorldX = Math.max(
+    TUNING.TRAVELER_VIEWPORT_X,
+    Math.min(340 / zoom, visibleWorldW * TUNING.CAMERA_ANCHOR_X_FRAC),
+  );
+  const cameraX = travelerX - anchorWorldX;
+  const baseCameraY = TUNING.WORLD_HEIGHT - visibleWorldH;
+  const targetCameraY = Math.max(-1280, Math.min(baseCameraY, travelerY - 190));
+
+  return {
+    cameraX,
+    targetCameraY,
+    visibleWorldW,
+    visibleWorldH,
+    effectiveScale,
+    zoom,
+  };
+}
+
+/**
+ * Map CSS pointer coordinates in the indirect pad 1:1 to the active zoomed playfield viewport (D022).
+ * Horizontal X aligns 1:1 with the visual screen X column directly above the finger; vertical Y spans
+ * [cameraY + margin, cameraY + visibleWorldH - margin] so players can always catch anywhere they see.
  */
 export function mapPadPointerToWorld(
   clientX: number,
@@ -154,6 +185,8 @@ export function mapPadPointerToWorld(
   travelerX: number,
   layout: LayoutMetrics,
   cameraY = 0,
+  cameraZoom = 1,
+  cameraXOverride?: number,
 ): MappedPointer {
   const { padActive, padSlot, playfield } = layout;
   const rawU = (clientX - padActive.x) / padActive.w;
@@ -161,9 +194,19 @@ export function mapPadPointerToWorld(
   const u = Math.max(0, Math.min(1, rawU));
   const v = Math.max(0, Math.min(1, rawV));
 
-  const padShiftY = cameraY;
-  const worldX = travelerX + TUNING.PAD_MAP_REL_X_MIN + u * layout.mapWorldW;
-  const worldY = TUNING.PAD_MAP_Y_MIN + padShiftY + v * layout.mapWorldH;
+  const zoom = Math.max(TUNING.CAMERA_MIN_ZOOM, Math.min(1, cameraZoom));
+  const effectiveScale = layout.worldScale * zoom;
+  const visH = playfield.h / effectiveScale;
+  const cameraX =
+    cameraXOverride ?? computeCameraFrame(travelerX, 0, zoom, layout).cameraX;
+
+  const clampedPxX = Math.max(
+    playfield.x + 12,
+    Math.min(playfield.x + playfield.w - 12, clientX),
+  );
+  const worldX = cameraX + (clampedPxX - playfield.x) / effectiveScale;
+  const marginY = visH * 0.04;
+  const worldY = cameraY + marginY + v * (visH - 2 * marginY);
 
   return {
     worldX,
@@ -181,9 +224,11 @@ export function worldToScreen(
   cameraX: number,
   layout: LayoutMetrics,
   cameraY = 0,
+  cameraZoom = 1,
 ): { x: number; y: number } {
+  const scale = layout.worldScale * cameraZoom;
   return {
-    x: layout.playfield.x + (worldX - cameraX) * layout.worldScale,
-    y: layout.playfield.y + (worldY - cameraY) * layout.worldScale,
+    x: layout.playfield.x + (worldX - cameraX) * scale,
+    y: layout.playfield.y + (worldY - cameraY) * scale,
   };
 }

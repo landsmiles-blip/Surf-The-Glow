@@ -1,5 +1,6 @@
 import { CushionAudioEngine } from '../audio/engine.ts';
 import {
+  computeCameraFrame,
   computeLayout,
   mapPadPointerToWorld,
   pointInRect,
@@ -215,6 +216,7 @@ export class RiftlineController {
   private flowCharge = 0;
   private flowActiveS = 0;
   private cameraY = 0;
+  private cameraZoom = 1;
   private pickupHaloPulse = 0;
   private lastMilestoneTier: 0 | 1 | 2 | 3 = 0;
   private airborneTimeS = 0;
@@ -333,6 +335,7 @@ export class RiftlineController {
   }
 
   getStateSnapshot() {
+    const cam = computeCameraFrame(this.traveler.x, this.traveler.y, this.cameraZoom, this.layout);
     return {
       phase: this.phase,
       levelNumber: this.levelNumber,
@@ -342,7 +345,12 @@ export class RiftlineController {
       distanceM: Number((this.traveler.x / TUNING.UNITS_PER_METER).toFixed(2)),
       travelerX: this.traveler.x,
       travelerY: this.traveler.y,
+      cameraX: Number(cam.cameraX.toFixed(1)),
       cameraY: Number(this.cameraY.toFixed(1)),
+      cameraZoom: Number(this.cameraZoom.toFixed(3)),
+      visibleWorldW: Number(cam.visibleWorldW.toFixed(1)),
+      effectiveScale: Number(cam.effectiveScale.toFixed(4)),
+      cursorEcho: this.cursorEcho ? { ...this.cursorEcho } : null,
       shardsCollected: this.shardsCollected,
       wispsRescued: this.wispsRescued,
       lanternCount: this.level.lanterns.length,
@@ -411,6 +419,7 @@ export class RiftlineController {
     this.flowCharge = 0;
     this.flowActiveS = 0;
     this.cameraY = 0;
+    this.cameraZoom = 1;
     this.pickupHaloPulse = 0;
     this.lastMilestoneTier = 0;
     this.airborneTimeS = 0;
@@ -847,7 +856,16 @@ export class RiftlineController {
 
     if (this.phase !== 'ready' && this.phase !== 'playing') return;
 
-    const mapped = mapPadPointerToWorld(x, y, this.traveler.x, this.layout, this.cameraY);
+    const cam = computeCameraFrame(this.traveler.x, this.traveler.y, this.cameraZoom, this.layout);
+    const mapped = mapPadPointerToWorld(
+      x,
+      y,
+      this.traveler.x,
+      this.layout,
+      this.cameraY,
+      this.cameraZoom,
+      cam.cameraX,
+    );
     const allowDraw =
       mapped.inPadSlot ||
       (TUNING.ENABLE_DIRECT_MOUSE_DRAW && e.pointerType === 'mouse' && mapped.inPlayfield);
@@ -899,7 +917,16 @@ export class RiftlineController {
       }
       this.lastPadClientPos = { x, y, tMs: nowMs };
     } else if (this.phase === 'ready' || this.phase === 'playing') {
-      const mapped = mapPadPointerToWorld(x, y, this.traveler.x, this.layout, this.cameraY);
+      const cam = computeCameraFrame(this.traveler.x, this.traveler.y, this.cameraZoom, this.layout);
+      const mapped = mapPadPointerToWorld(
+        x,
+        y,
+        this.traveler.x,
+        this.layout,
+        this.cameraY,
+        this.cameraZoom,
+        cam.cameraX,
+      );
       if (mapped.inPadSlot) {
         this.cursorEcho = {
           worldX: mapped.worldX,
@@ -992,6 +1019,7 @@ export class RiftlineController {
       this.traveler.vy *= Math.exp(-5 * frameDt);
       this.traveler.y += this.traveler.vy * frameDt;
       this.cameraY *= Math.exp(-6 * frameDt);
+      this.cameraZoom += (1 - this.cameraZoom) * Math.min(1, 5 * frameDt);
       this.trailTick++;
       if (this.trailTick % 2 === 0) {
         this.particles.pushTrail(this.traveler.x, this.traveler.y);
@@ -1031,9 +1059,10 @@ export class RiftlineController {
     this.simTimeS += dt;
     const palette = getDimensionPalette(this.levelNumber, this.isBonusRift);
 
-    const cameraX = this.traveler.x - TUNING.TRAVELER_VIEWPORT_X;
-    const rightEdge = cameraX + TUNING.WORLD_WIDTH;
-    const leadDist = TUNING.BASE_VX * TUNING.TELEGRAPH_LEAD_S;
+    const cam = computeCameraFrame(this.traveler.x, this.traveler.y, this.cameraZoom, this.layout);
+    const cameraX = cam.cameraX;
+    const rightEdge = cameraX + cam.visibleWorldW;
+    const leadDist = Math.max(TUNING.BASE_VX, this.traveler.vx) * TUNING.TELEGRAPH_LEAD_S;
     for (const h of this.level.hazards) {
       const leftBound = h.x - h.width * 0.5;
       const effLead = leadDist + Math.max(0, -h.vx) * TUNING.TELEGRAPH_LEAD_S;
@@ -1061,6 +1090,8 @@ export class RiftlineController {
         this.traveler.x,
         this.layout,
         this.cameraY,
+        this.cameraZoom,
+        cameraX,
       );
       if (this.prevMappedWorldY !== null) {
         const instVy = (mapped.worldY - this.prevMappedWorldY) / dt;
@@ -1127,16 +1158,37 @@ export class RiftlineController {
       this.traveler.vy = -Math.abs(this.traveler.vy) * 0.45 - 120;
     }
 
-    // D017 Vertical Open-Sky Camera: smoothly track above y = 260u into starry stratosphere (-1200u)
-    const targetCameraY =
-      this.traveler.y < TUNING.CAMERA_VERTICAL_TRIGGER_Y
-        ? Math.max(
-            TUNING.CAMERA_VERTICAL_MAX_UP_Y,
-            this.traveler.y - TUNING.CAMERA_VERTICAL_TRIGGER_Y,
-          )
-        : 0;
+    // D022 Bird's-Eye Zoom-Out + Open-Sky Camera: zoom 1.0 -> minZoom 0.52 as traveler climbs
+    const altClimb = Math.max(0, TUNING.CAMERA_ZOOM_TRIGGER_Y - this.traveler.y);
+    const zoomSpan = Math.max(1, TUNING.CAMERA_ZOOM_TRIGGER_Y - TUNING.CAMERA_ZOOM_FULL_OUT_Y);
+    const zRaw = Math.max(0, Math.min(1, altClimb / zoomSpan));
+    const zSmooth = zRaw * zRaw * (3 - 2 * zRaw);
+    const targetZoom = 1 - (1 - TUNING.CAMERA_MIN_ZOOM) * zSmooth;
+    this.cameraZoom +=
+      (targetZoom - this.cameraZoom) * Math.min(1, TUNING.CAMERA_ZOOM_SMOOTH_RATE * dt);
+
+    const postCam = computeCameraFrame(
+      this.traveler.x,
+      this.traveler.y,
+      this.cameraZoom,
+      this.layout,
+    );
     this.cameraY +=
-      (targetCameraY - this.cameraY) * Math.min(1, TUNING.CAMERA_VERTICAL_SMOOTH_RATE * dt);
+      (postCam.targetCameraY - this.cameraY) * Math.min(1, TUNING.CAMERA_VERTICAL_SMOOTH_RATE * dt);
+
+    if (this.cursorEcho && !this.cursorEcho.drawing) {
+      const echoMapped = mapPadPointerToWorld(
+        this.cursorEcho.padX,
+        this.cursorEcho.padY,
+        this.traveler.x,
+        this.layout,
+        this.cameraY,
+        this.cameraZoom,
+        postCam.cameraX,
+      );
+      this.cursorEcho.worldX = echoMapped.worldX;
+      this.cursorEcho.worldY = echoMapped.worldY;
+    }
 
     if (this.pickupHaloPulse > 0) {
       this.pickupHaloPulse = Math.max(0, this.pickupHaloPulse - dt * 3.6);
@@ -1163,7 +1215,7 @@ export class RiftlineController {
       }
       this.ribbon.markStrokeTouched(result.contact.strokeId);
       this.telemetry.recordRideContact();
-      const panNorm = ((result.contact.x - cameraX) / TUNING.WORLD_WIDTH) * 2 - 1;
+      const panNorm = ((result.contact.x - cameraX) / Math.max(1, cam.visibleWorldW)) * 2 - 1;
       const fired = this.audio.triggerPluck(result.contact.normalSpeed, undefined, panNorm);
       if (fired || result.contact.bounced) {
         const intensity = Math.min(1, result.contact.normalSpeed / 450);
@@ -1564,7 +1616,9 @@ export class RiftlineController {
     const alpha =
       this.phase === 'playing' ? Math.max(0, Math.min(1, this.accumulator / TUNING.FIXED_DT)) : 1;
     const interpX = this.traveler.prevX + alpha * (this.traveler.x - this.traveler.prevX);
-    const cameraX = interpX - TUNING.TRAVELER_VIEWPORT_X;
+    const interpY = this.traveler.prevY + alpha * (this.traveler.y - this.traveler.prevY);
+    const cam = computeCameraFrame(interpX, interpY, this.cameraZoom, this.layout);
+    const cameraX = cam.cameraX;
 
     const shakeMag =
       this.shakeRemainingS > 0
@@ -1591,6 +1645,7 @@ export class RiftlineController {
       alpha,
       cameraX,
       cameraY: this.cameraY,
+      cameraZoom: this.cameraZoom,
       shakeX,
       shakeY,
       traveler: this.traveler,

@@ -8,7 +8,7 @@
   --accent-cyan: #7fffff;
   --accent-record: #42f288;
   --accent-gold: #ffd859;
-  --stage-w: min(100dvw, 54dvh);
+  --stage-w: 100dvw;
 }
 
 *,
@@ -476,7 +476,7 @@ body {
 /* Short landscape phones (e.g. 844x390) */
 @media (max-height: 460px) {
   :root {
-    --stage-w: min(100dvw, 62dvh);
+    --stage-w: 100dvw;
   }
   .hud-bar {
     top: 6px;

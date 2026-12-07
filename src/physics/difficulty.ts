@@ -400,8 +400,8 @@ export function compositeHexOver(
 }
 
 export function shadowBackedWhiteCR(bgHex: string): number {
-  // Source 20 locked drop-shadow: rgba(8, 18, 32, 0.45)
-  const edge = compositeHexOver(8, 18, 32, 0.45, bgHex);
+  // D022 locked crisp drop-shadow: rgba(8, 18, 32, 0.52)
+  const edge = compositeHexOver(8, 18, 32, 0.52, bgHex);
   return wcagContrastRatio('#FFFFFF', edge);
 }
 

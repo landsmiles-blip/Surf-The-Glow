@@ -403,40 +403,12 @@ export function stepPhysics(
   traveler.prevY = traveler.y;
   traveler.prevAngle = traveler.angle;
 
-  // 1. Update hazards (drift, oscillation, rotation, pendulum swing, pulse breathing)
+  // 1. Update hazards (stationary clusters + slow in-place spinners; D022 removes homing projectiles)
   for (let i = 0; i < hazards.length; i++) {
     const h = hazards[i];
     if (h.launchTriggerX !== undefined && !h.launched) {
       if (traveler.x >= h.launchTriggerX) {
         h.launched = true;
-        const huntMatch = h.highAltitude ? /^l(\d+)_hunt_(\d+)$/.exec(h.id) : null;
-        if (huntMatch) {
-          if (traveler.y < TUNING.HIGH_SKY_TRACK_Y) {
-            const lvlNum = Number(huntMatch[1]);
-            const huntIdx = Number(huntMatch[2]) - 1;
-            const huntOffsets = [0, -56, 56, 0, -44, 44];
-            const yOffset = huntOffsets[(huntIdx + lvlNum) % huntOffsets.length];
-            const targetY = Math.max(
-              -420,
-              Math.min(TUNING.HIGH_SKY_TRACK_Y - 12, traveler.y + yOffset),
-            );
-            h.y = targetY;
-            h.baseY = targetY;
-            const rightEdgeDist = TUNING.WORLD_WIDTH - TUNING.TRAVELER_VIEWPORT_X;
-            const closingSpeed = Math.max(120, Math.abs(traveler.vx) + Math.abs(h.vx));
-            h.x =
-              traveler.x +
-              rightEdgeDist +
-              h.width * 0.5 +
-              closingSpeed * TUNING.TELEGRAPH_LEAD_S;
-          } else {
-            // Player is in main sky — retire hunter harmlessly behind camera
-            h.x = -2000;
-            h.y = -2000;
-            h.baseY = -2000;
-            h.vx = 0;
-          }
-        }
       } else {
         continue;
       }
@@ -471,17 +443,25 @@ export function stepPhysics(
   }
 
   if (cruiseControl) {
-    let targetVx = TUNING.BASE_VX;
-    if (useLaunchRamp && TUNING.LAUNCH_RAMP_DURATION_S > 0) {
+    // D022 True Momentum Physics: let drawn slopes govern speed organically while preventing soft-lock at vx = 0
+    if (useLaunchRamp && TUNING.LAUNCH_RAMP_DURATION_S > 0 && simTimeS < TUNING.LAUNCH_RAMP_DURATION_S) {
       const rampT = Math.max(0, Math.min(1, simTimeS / TUNING.LAUNCH_RAMP_DURATION_S));
       const ease = rampT * rampT * (3 - 2 * rampT);
-      targetVx =
+      const rampTarget =
         TUNING.LAUNCH_START_VX + (TUNING.BASE_VX - TUNING.LAUNCH_START_VX) * ease;
+      if (traveler.vx < rampTarget) {
+        traveler.vx += (rampTarget - traveler.vx) * 2.4 * dt;
+      }
+    } else if (traveler.vx < TUNING.SOFT_MIN_VX) {
+      // Soft minimum forward-recovery nudge (stronger after steep-wall rebound so vx = 0 never soft-locks)
+      const mult = traveler.vx < 0 ? 1.8 : 1.0;
+      traveler.vx += TUNING.VX_RECOVERY_ACCEL * mult * dt;
+    } else if (traveler.vx > TUNING.BASE_VX) {
+      traveler.vx += (TUNING.BASE_VX - traveler.vx) * TUNING.VX_SURGE_DECAY_STIFFNESS * dt;
+    } else {
+      const glideRate = traveler.grounded ? 0.35 : TUNING.VX_CRUISE_STIFFNESS;
+      traveler.vx += (TUNING.BASE_VX - traveler.vx) * glideRate * dt;
     }
-    const vxErr = targetVx - traveler.vx;
-    const vxStiff =
-      vxErr > 0 ? TUNING.VX_CRUISE_STIFFNESS : TUNING.VX_SURGE_DECAY_STIFFNESS;
-    traveler.vx += vxErr * vxStiff * dt;
     if (traveler.vx < TUNING.MIN_VX) traveler.vx = TUNING.MIN_VX;
     else if (traveler.vx > TUNING.MAX_VX) traveler.vx = TUNING.MAX_VX;
   }
@@ -618,7 +598,7 @@ export function stepPhysics(
       }
     }
 
-    // Resolve velocity impulse (C1.3 + D017: springy bounce + smooth ski-jump throw without X-stalling)
+    // Resolve velocity impulse (C1.3 + D022 True Momentum Physics)
     const vn = traveler.vx * nx + traveler.vy * ny;
     let bounced = false;
     let impactSpeed = 0;
@@ -634,16 +614,21 @@ export function stepPhysics(
       traveler.vx -= (1 + e) * vn * nx;
       traveler.vy -= (1 + e) * vn * ny;
 
-      // On drivable surf slopes & quarter-pipe scoops (ny < -0.18), glide forward & up instead of bouncing backward
-      if (cruiseControl && ny < -0.18 && preVx > 60) {
-        const minKeepFrac = ny < -0.55 ? 0.88 : 0.76;
-        const minVx = Math.max(95, preVx * minKeepFrac);
-        if (traveler.vx < minVx) {
-          traveler.vx = minVx;
+      // D022: Smooth rolling surf curves preserve tangential flow; jagged bumps & vertical walls scrub or rebound genuinely
+      if (cruiseControl) {
+        if (ny < -0.45 && nx >= -0.60) {
+          const minKeepFrac = nx >= -0.45 ? 0.88 : 0.78;
+          if (preVx > 0 && traveler.vx < preVx * minKeepFrac) {
+            traveler.vx = preVx * minKeepFrac;
+          }
+        } else if (preVx > 160 && bounced && nx < -0.60 && nx > -0.80) {
+          const scrub = Math.max(0.45, 1 + (nx + 0.35) * 0.65);
+          traveler.vx = Math.min(traveler.vx, preVx * scrub);
         }
+        // Steep vertical walls (nx <= -0.80) retain raw physical rebound (may briefly go negative)
       }
 
-      // D017 Throw-and-Catch launch: 140ms cooldown prevents multi-substep rocket stacking
+      // Throw-and-Catch launch: 140ms cooldown prevents multi-substep rocket stacking
       if (ny < -0.35 && boostReady) {
         const segWhip = primaryHit.seg.whipVy ?? 0;
         let rTx = -ny;
@@ -668,7 +653,7 @@ export function stepPhysics(
             traveler.vy += ny * totalLift;
           }
         } else {
-          // Rolling/scooping contact: upward snake flick throws cleanly; steep uphill curve (> 27 deg) launches
+          // Smooth rolling/scooping contact: upward snake flick throws cleanly; steep uphill curve (> 27 deg) launches
           if (segWhip < -35) {
             const whipBoost = Math.min(
               TUNING.RIBBON_WHIP_TRANSFER_MAX,
@@ -685,7 +670,7 @@ export function stepPhysics(
       }
     }
 
-    // Tangential forward assist along slope (C1.6 + D017 downhill speed rush toward MAX_VX)
+    // Tangential forward assist along slope (C1.6 + D022 rolling-wave momentum surge)
     // Forward tangent vector pointing generally in +X direction
     let tx = -ny;
     let ty = nx;
@@ -694,14 +679,22 @@ export function stepPhysics(
       ty = -ty;
     }
     const sinTheta = ty; // downhill positive (+Y is down in canvas)
-    const slopeGain = sinTheta > 0.08 ? TUNING.FORWARD_ASSIST_K * 1.45 : TUNING.FORWARD_ASSIST_K;
-    const assistAccel = Math.max(
+    const slopeGain = sinTheta > 0.05 ? TUNING.FORWARD_ASSIST_K * 1.55 : TUNING.FORWARD_ASSIST_K * 0.72;
+    let assistAccel = Math.max(
       -TUNING.FORWARD_ASSIST_CAP,
       Math.min(
         TUNING.FORWARD_ASSIST_CAP,
         slopeGain * TUNING.GRAVITY * sinTheta,
       ),
     );
+    if (cruiseControl && assistAccel < 0 && traveler.vx <= TUNING.SOFT_MIN_VX) {
+      assistAccel = 0;
+    }
+    // Cancel downward gravity normal-projection lock on climbable uphill curves when recovering below SOFT_MIN_VX
+    if (cruiseControl && traveler.vx < TUNING.SOFT_MIN_VX && ny < -0.40 && nx > -0.80) {
+      const recoveryBoost = Math.max(0, TUNING.SOFT_MIN_VX - traveler.vx) * 2.8 + TUNING.VX_RECOVERY_ACCEL;
+      assistAccel = Math.max(assistAccel, recoveryBoost);
+    }
     traveler.vx += tx * assistAccel * dt;
     traveler.vy += ty * assistAccel * dt;
     if (traveler.vx > TUNING.MAX_VX) traveler.vx = TUNING.MAX_VX;
