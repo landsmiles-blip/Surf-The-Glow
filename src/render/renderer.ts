@@ -443,21 +443,19 @@ export class RiftlineRenderer {
     }
 
     if (palette.dimensionId === 4) {
-      // D4 Solar Drift: Eclipsed solar corona silhouette behind volcanic ridges
+      // D4 Solar Drift: Clean matte eclipsed disc behind volcanic ridges (zero neon halo)
       pctx.save();
       const sunX = 320;
       const sunY = 178;
       const sunR = 112;
-      const coronaGrad = pctx.createRadialGradient(sunX, sunY, sunR * 0.65, sunX, sunY, sunR * 1.65);
-      coronaGrad.addColorStop(0, 'rgba(0, 0, 0, 0)');
-      coronaGrad.addColorStop(0.42, `rgba(${rimRgb}, 0.24)`);
-      coronaGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-      pctx.fillStyle = coronaGrad;
+      pctx.globalAlpha = 0.22;
+      pctx.strokeStyle = palette.cloudTint;
+      pctx.lineWidth = 2.5;
       pctx.beginPath();
-      pctx.arc(sunX, sunY, sunR * 1.65, 0, Math.PI * 2);
-      pctx.fill();
+      pctx.arc(sunX, sunY, sunR * 1.05, 0, Math.PI * 2);
+      pctx.stroke();
 
-      pctx.globalAlpha = 0.55;
+      pctx.globalAlpha = 0.45;
       pctx.fillStyle = palette.bgTop;
       pctx.beginPath();
       pctx.arc(sunX, sunY, sunR * 0.85, 0, Math.PI * 2);
@@ -865,24 +863,21 @@ export class RiftlineRenderer {
       ctx.closePath();
       ctx.fill();
     } else {
-      // D5: Distant celestial monolith ring arches & vertical horizon light beams
+      // D5: Clean matte distant monolith arches (zero neon beams)
       const span = 280 * worldScale;
       const shift = ((cameraX * 0.075 * worldScale) % span + span) % span;
       for (let k = -1; k * span - shift < bounds.w + span; k++) {
         const cx = bounds.x + k * span - shift + span * 0.5;
-        ctx.globalAlpha = baseAlpha * 0.85;
-        ctx.strokeStyle = palette.hazardRim;
-        ctx.lineWidth = Math.max(1.5, 2.5 * worldScale);
+        ctx.globalAlpha = baseAlpha * 0.72;
+        ctx.strokeStyle = palette.cloudTint;
+        ctx.lineWidth = Math.max(1.5, 2.2 * worldScale);
         ctx.beginPath();
         ctx.arc(cx, groundY - 68 * worldScale, 58 * worldScale, Math.PI, Math.PI * 2);
         ctx.stroke();
 
-        const beamGrad = ctx.createLinearGradient(cx, groundY - 220 * worldScale, cx, groundY);
-        beamGrad.addColorStop(0, 'rgba(255, 255, 255, 0)');
-        beamGrad.addColorStop(1, palette.hazardAccent);
-        ctx.fillStyle = beamGrad;
-        ctx.globalAlpha = baseAlpha * 0.5;
-        ctx.fillRect(cx - 4 * worldScale, groundY - 210 * worldScale, 8 * worldScale, 210 * worldScale);
+        ctx.fillStyle = palette.cloudTint;
+        ctx.globalAlpha = baseAlpha * 0.16;
+        ctx.fillRect(cx - 3 * worldScale, groundY - 190 * worldScale, 6 * worldScale, 190 * worldScale);
       }
     }
     ctx.restore();
@@ -1723,80 +1718,58 @@ export class RiftlineRenderer {
     void coreRgb;
   }
 
-  private drawCuteEyes(
+  /**
+   * D024 Clean Soft-Canvas Non-Solid Obstacles:
+   * Strips heavy neon glow/shadows and renders 5 crisp matte graphic styles mapped across
+   * interleaved realms (`neon_prism` hollow wireframe, `pastel_blade` geometric triangles,
+   * `city_beam` diagonal-striped frame, `cloud_block` X-cross braced frame, `ice_crystal`
+   * faceted crystal ridge silhouette) while keeping exact solver.ts physics hitboxes.
+   */
+  private drawMatteFramedStroke(
     ctx: CanvasRenderingContext2D,
-    cx: number,
-    cy: number,
-    eyeSep: number,
-    eyeR: number,
-    lookX: number,
-    lookY: number,
-    blink: boolean,
-    eyeColor: string,
-    cheekColor: string,
+    palette: RealmPalette,
+    boldWidth: number,
+    rimWidth: number,
   ): void {
-    ctx.save();
-    ctx.translate(cx, cy);
-
-    // Soft cute cheek blush dots
-    ctx.fillStyle = cheekColor;
-    ctx.globalAlpha = 0.42;
-    for (const side of [-1, 1] as const) {
-      ctx.beginPath();
-      ctx.ellipse(side * (eyeSep + eyeR * 0.65), eyeR * 0.85, eyeR * 0.7, eyeR * 0.4, 0, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    ctx.globalAlpha = 1;
-    if (blink) {
-      // Adorable sleepy/happy curved crescent eyes
-      ctx.strokeStyle = eyeColor;
-      ctx.lineWidth = Math.max(1.4, eyeR * 0.55);
-      ctx.lineCap = 'round';
-      for (const side of [-1, 1] as const) {
-        ctx.beginPath();
-        ctx.arc(side * eyeSep, 0, eyeR * 0.9, 0.18 * Math.PI, 0.82 * Math.PI);
-        ctx.stroke();
-      }
-    } else {
-      for (const side of [-1, 1] as const) {
-        const ex = side * eyeSep;
-        ctx.fillStyle = eyeColor;
-        ctx.beginPath();
-        ctx.ellipse(ex, 0, eyeR * 0.95, eyeR * 1.1, 0, 0, Math.PI * 2);
-        ctx.fill();
-
-        // Subtle dark pupil looking slightly toward traveler + white sparkle highlight
-        ctx.fillStyle = '#0D1020';
-        ctx.beginPath();
-        ctx.arc(ex + lookX * eyeR * 0.28, lookY * eyeR * 0.25, eyeR * 0.44, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.fillStyle = '#FFFFFF';
-        ctx.beginPath();
-        ctx.arc(ex - eyeR * 0.28, -eyeR * 0.34, Math.max(0.8, eyeR * 0.3), 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-    ctx.restore();
+    ctx.strokeStyle = palette.hazardRim;
+    ctx.lineWidth = boldWidth + rimWidth;
+    ctx.stroke();
+    ctx.strokeStyle = palette.hazardFill;
+    ctx.lineWidth = boldWidth;
+    ctx.stroke();
   }
 
-  /**
-   * Draw all 5 theme-blended bioluminescent world sculptures/creatures:
-   * - Harmonized directly into each Dimension's midnight sapphire (D1) or royal amethyst (D2)
-   *   palette as luminous crystalline/architectural world art (echoing the reference video's
-   *   integrated visual enhancement) while strictly preserving exact solver.ts colliders and
-   *   >= 6:1 luminous 3u hazard rims (Rule 6).
-   */
+  private fillDiagonalMatteStripes(
+    ctx: CanvasRenderingContext2D,
+    palette: RealmPalette,
+    halfW: number,
+    halfH: number,
+    stripeW: number,
+  ): void {
+    const span = halfW + halfH + stripeW * 2;
+    const step = stripeW * 2.5;
+    ctx.strokeStyle = palette.hazardFill;
+    ctx.lineWidth = stripeW;
+    ctx.lineCap = 'butt';
+    ctx.beginPath();
+    for (let d = -span; d <= span; d += step) {
+      ctx.moveTo(d - halfH - stripeW, -halfH - stripeW);
+      ctx.lineTo(d + halfH + stripeW, halfH + stripeW);
+    }
+    ctx.stroke();
+  }
+
   private drawHazards(
     ctx: CanvasRenderingContext2D,
     layout: LayoutMetrics,
     state: RenderState,
     palette: RealmPalette,
   ): void {
-    const rimPx = Math.max(2, TUNING.HAZARD_RIM_WIDTH_U * layout.worldScale);
-    const pulse = 0.85 + 0.15 * Math.sin(state.simTimeS * 4.2);
+    const rimPx = Math.max(1.8, TUNING.HAZARD_RIM_WIDTH_U * layout.worldScale * 0.72);
+    const boldPx = Math.max(2.6, rimPx * 1.35);
+    const keyPx = Math.max(1.2, rimPx * 0.65);
     const mat = palette.hazardMaterial;
+    const fillRgb = this.getRgbTuple(palette.hazardFill);
 
     for (const h of state.hazards) {
       if (h.x < state.cameraX - 240 || h.x > state.cameraX + layout.visibleWorldW + 240) {
@@ -1806,9 +1779,6 @@ export class RiftlineRenderer {
       const w = h.width * layout.worldScale;
       const ht = h.height * layout.worldScale;
       const kind = h.kind;
-      const blink = mat === 'cloud_block' && Math.sin(state.simTimeS * 2.1 + h.oscPhase * 1.7) > 0.94;
-      const accRgb = this.getRgbTuple(palette.hazardAccent);
-      const rimRgb = this.getRgbTuple(palette.hazardRim);
 
       ctx.save();
       ctx.translate(pos.x, pos.y);
@@ -1816,35 +1786,84 @@ export class RiftlineRenderer {
         ctx.rotate(h.angle);
       }
 
-      // Soft ambient dimensional aura + Dimension-specific obstacle material fill + crisp rim (D019)
-      ctx.shadowColor = palette.hazardGlow;
-      ctx.shadowBlur = mat === 'neon_prism' ? 14 * pulse : 9 * pulse;
-      ctx.fillStyle = palette.hazardFill;
-      ctx.strokeStyle = palette.hazardRim;
-      ctx.lineWidth = rimPx;
-      ctx.lineJoin = mat === 'pastel_blade' || mat === 'ice_crystal' || mat === 'neon_prism' ? 'miter' : 'round';
+      ctx.shadowBlur = 0;
+      ctx.shadowColor = 'transparent';
+      ctx.lineJoin = mat === 'cloud_block' ? 'round' : 'miter';
+      ctx.lineCap = mat === 'cloud_block' ? 'round' : 'square';
 
       switch (kind) {
         case 'monolith': {
           const hw = w * 0.5;
           const hh = ht * 0.5;
-          const cornerR =
-            mat === 'cloud_block'
-              ? Math.min(w, ht) * 0.42
-              : mat === 'city_beam' || mat === 'neon_prism'
-                ? Math.min(w, ht) * 0.12
-                : Math.min(w, ht) * 0.26;
 
-          const bodyGrad = ctx.createLinearGradient(-hw, -hh, hw, hh);
-          bodyGrad.addColorStop(0, palette.hazardAccent);
-          bodyGrad.addColorStop(0.35, palette.hazardFill);
-          bodyGrad.addColorStop(1, lerpHexColor(palette.hazardFill, palette.ambientOuter, 0.14));
-          ctx.fillStyle = bodyGrad;
+          if (mat === 'neon_prism') {
+            // 1. Hollow 4-line wireframe box + inset frame & corner ticks (0% solid interior)
+            ctx.beginPath();
+            ctx.rect(-hw, -hh, w, ht);
+            this.drawMatteFramedStroke(ctx, palette, boldPx, keyPx);
 
-          ctx.beginPath();
-          if (mat === 'ice_crystal') {
-            // Faceted crystal slab
-            const bevel = Math.min(hw, hh) * 0.32;
+            ctx.strokeStyle = palette.hazardAccent;
+            ctx.lineWidth = Math.max(1.4, rimPx * 0.62);
+            ctx.strokeRect(-hw * 0.56, -hh * 0.56, w * 0.56, ht * 0.56);
+
+            const tick = Math.min(hw, hh) * 0.34;
+            ctx.beginPath();
+            ctx.moveTo(-hw, -hh + tick);
+            ctx.lineTo(-hw + tick, -hh);
+            ctx.moveTo(hw - tick, -hh);
+            ctx.lineTo(hw, -hh + tick);
+            ctx.moveTo(hw, hh - tick);
+            ctx.lineTo(hw - tick, hh);
+            ctx.moveTo(-hw + tick, hh);
+            ctx.lineTo(-hw, hh - tick);
+            ctx.stroke();
+          } else if (mat === 'pastel_blade') {
+            // 2. Crisp geometric twin triangles / origami frame with hollow cutout
+            ctx.fillStyle = `rgba(${fillRgb}, 0.14)`;
+            ctx.beginPath();
+            ctx.moveTo(-hw, -hh);
+            ctx.lineTo(hw, -hh);
+            ctx.lineTo(-hw, hh);
+            ctx.lineTo(hw, hh);
+            ctx.closePath();
+            ctx.fill();
+            this.drawMatteFramedStroke(ctx, palette, boldPx, keyPx);
+
+            ctx.strokeStyle = palette.hazardAccent;
+            ctx.lineWidth = Math.max(1.3, rimPx * 0.55);
+            ctx.beginPath();
+            ctx.moveTo(-hw * 0.5, 0);
+            ctx.lineTo(hw * 0.5, 0);
+            ctx.stroke();
+          } else if (mat === 'city_beam') {
+            // 3. Diagonal-striped architectural frame (transparent sky gaps)
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(-hw, -hh, w, ht);
+            ctx.clip();
+            this.fillDiagonalMatteStripes(ctx, palette, hw, hh, Math.max(2.6, Math.min(w, ht) * 0.08));
+            ctx.restore();
+
+            ctx.beginPath();
+            ctx.rect(-hw, -hh, w, ht);
+            this.drawMatteFramedStroke(ctx, palette, boldPx, keyPx);
+          } else if (mat === 'cloud_block') {
+            // 4. Clean X-cross braced hollow rounded frame
+            const r = Math.min(w, ht) * 0.22;
+            ctx.beginPath();
+            ctx.moveTo(-hw + keyPx, -hh + keyPx);
+            ctx.lineTo(hw - keyPx, hh - keyPx);
+            ctx.moveTo(hw - keyPx, -hh + keyPx);
+            ctx.lineTo(-hw + keyPx, hh - keyPx);
+            this.drawMatteFramedStroke(ctx, palette, Math.max(2.2, boldPx * 0.88), keyPx);
+
+            ctx.beginPath();
+            ctx.roundRect(-hw, -hh, w, ht, r);
+            this.drawMatteFramedStroke(ctx, palette, boldPx, keyPx);
+          } else {
+            // 5. Stylized faceted crystal-ridge silhouette (translucent matte wash + ridge seam)
+            const bevel = Math.min(hw, hh) * 0.34;
+            ctx.beginPath();
             ctx.moveTo(-hw + bevel, -hh);
             ctx.lineTo(hw - bevel, -hh);
             ctx.lineTo(hw, -hh + bevel);
@@ -1854,766 +1873,363 @@ export class RiftlineRenderer {
             ctx.lineTo(-hw, hh - bevel);
             ctx.lineTo(-hw, -hh + bevel);
             ctx.closePath();
-          } else {
-            ctx.roundRect(-hw, -hh, w, ht, cornerR);
-          }
-          ctx.fill();
-          ctx.stroke();
 
-          ctx.shadowBlur = 0;
-
-          if (mat === 'cloud_block') {
-            // Soft warm coral pillow inner highlight + playful D1 eyes
-            ctx.fillStyle = `rgba(${accRgb}, 0.26)`;
-            ctx.beginPath();
-            ctx.roundRect(-hw + rimPx * 1.1, -hh + rimPx * 1.1, w - rimPx * 2.2, (ht - rimPx * 2.2) * 0.55, cornerR * 0.72);
+            ctx.fillStyle = `rgba(${fillRgb}, 0.18)`;
             ctx.fill();
+            this.drawMatteFramedStroke(ctx, palette, boldPx, keyPx);
 
-            const heartY = ht >= w ? -hh * 0.1 : 0;
-            const minDim = Math.min(w, ht);
-            this.drawCuteEyes(
-              ctx,
-              0,
-              heartY,
-              Math.max(4, minDim * 0.19),
-              Math.max(2, minDim * 0.082),
-              -0.35,
-              0,
-              blink || (ht > w * 2.2 && Math.sin(state.simTimeS * 1.4 + h.oscPhase) > 0.25),
-              '#103D4F',
-              palette.hazardAccent,
-            );
-          } else if (mat === 'city_beam') {
-            // Sleek architectural beam core stripes & glowing beacon slot
             ctx.strokeStyle = palette.hazardAccent;
-            ctx.lineWidth = Math.max(1.5, rimPx * 0.52);
+            ctx.lineWidth = Math.max(1.4, rimPx * 0.6);
             ctx.beginPath();
-            ctx.moveTo(0, -hh * 0.65);
-            ctx.lineTo(0, hh * 0.65);
+            ctx.moveTo(0, -hh * 0.72);
+            ctx.lineTo(hw * 0.54, 0);
+            ctx.lineTo(0, hh * 0.72);
+            ctx.lineTo(-hw * 0.54, 0);
+            ctx.closePath();
             ctx.stroke();
-            ctx.fillStyle = palette.hazardAccent;
-            ctx.fillRect(-hw * 0.38, -hh * 0.72, w * 0.38, Math.max(3, ht * 0.08));
-          } else if (mat === 'ice_crystal') {
-            // Specular glacier bevel & diamond rune
-            ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
-            ctx.beginPath();
-            ctx.moveTo(-hw * 0.75, -hh * 0.78);
-            ctx.lineTo(0, -hh * 0.78);
-            ctx.lineTo(-hw * 0.2, hh * 0.72);
-            ctx.lineTo(-hw * 0.75, hh * 0.45);
-            ctx.closePath();
-            ctx.fill();
-          } else if (mat === 'neon_prism') {
-            // Double wireframe neon prism
-            ctx.strokeStyle = palette.hazardAccent;
-            ctx.lineWidth = Math.max(1.3, rimPx * 0.48);
-            ctx.beginPath();
-            ctx.roundRect(-hw * 0.62, -hh * 0.68, w * 0.62, ht * 0.68, 3);
-            ctx.stroke();
-            const dR = Math.max(4, Math.min(w, ht) * 0.22);
-            ctx.fillStyle = '#FFFFFF';
-            ctx.beginPath();
-            ctx.moveTo(0, -dR);
-            ctx.lineTo(dR * 0.7, 0);
-            ctx.lineTo(0, dR);
-            ctx.lineTo(-dR * 0.7, 0);
-            ctx.closePath();
-            ctx.fill();
-          } else {
-            // Pastel blade geometric origami split
-            ctx.fillStyle = 'rgba(255, 255, 255, 0.52)';
-            ctx.beginPath();
-            ctx.moveTo(-hw * 0.72, -hh * 0.72);
-            ctx.lineTo(hw * 0.72, -hh * 0.72);
-            ctx.lineTo(-hw * 0.72, hh * 0.72);
-            ctx.closePath();
-            ctx.fill();
           }
           break;
         }
 
         case 'l_shard': {
-          // D1 Bioluminescent Reef-Jelly Crest: translucent sapphire-aqua glass L-sculpture
-          // with shimmering internal cyan veins, luminous moon-coral rim, & drifting tendrils
           const hw = w * 0.5;
           const hh = ht * 0.5;
           const arm = Math.max(
             10 * layout.worldScale,
             Math.min(Math.min(w, ht) * 0.85, w * TUNING.L_SHARD_ARM_RATIO),
           );
-          const rad = Math.min(arm * 0.36, 11 * layout.worldScale);
-
-          const jellyGrad = ctx.createLinearGradient(-hw, -hh, hw, hh);
-          jellyGrad.addColorStop(0, palette.hazardAccent);
-          jellyGrad.addColorStop(0.35, palette.hazardFill);
-          jellyGrad.addColorStop(1, lerpHexColor(palette.hazardFill, palette.ambientOuter, 0.14));
-          ctx.fillStyle = jellyGrad;
-
-          ctx.beginPath();
-          ctx.moveTo(-hw + rad, -hh);
-          ctx.arcTo(-hw + arm, -hh, -hw + arm, hh - arm, rad);
-          ctx.arcTo(-hw + arm, hh - arm, hw, hh - arm, rad * 0.65);
-          ctx.arcTo(hw, hh - arm, hw, hh, rad);
-          ctx.arcTo(hw, hh, -hw, hh, rad);
-          ctx.arcTo(-hw, hh, -hw, -hh, rad);
-          ctx.arcTo(-hw, -hh, -hw + arm, -hh, rad);
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
-
-          ctx.shadowBlur = 0;
-
-          // Internal bioluminescent aquamarine reef glow along spine
-          ctx.strokeStyle = 'rgba(122, 232, 255, 0.32)';
-          ctx.lineWidth = Math.max(1.2, rimPx * 0.48);
-          ctx.lineCap = 'round';
-          ctx.beginPath();
-          ctx.moveTo(-hw + arm * 0.5, -hh + arm * 0.45);
-          ctx.lineTo(-hw + arm * 0.5, hh - arm * 0.5);
-          ctx.lineTo(hw - arm * 0.4, hh - arm * 0.5);
-          ctx.stroke();
-
-          // Soft bioluminescent dome glow at head lobe
-          const lobeX = -hw + arm * 0.5;
-          const lobeY = -hh + arm * 0.55;
-          const domeGrad = ctx.createRadialGradient(lobeX, lobeY, 1, lobeX, lobeY, arm * 0.78);
-          domeGrad.addColorStop(0, 'rgba(255, 232, 178, 0.34)');
-          domeGrad.addColorStop(0.55, 'rgba(116, 224, 255, 0.16)');
-          domeGrad.addColorStop(1, 'rgba(116, 224, 255, 0)');
-          ctx.fillStyle = domeGrad;
-          ctx.beginPath();
-          ctx.arc(lobeX, lobeY, arm * 0.78, 0, Math.PI * 2);
-          ctx.fill();
-
-          if (mat === 'cloud_block') {
-            ctx.save();
-            ctx.translate(lobeX, lobeY + arm * 0.06);
-            if (Math.cos(h.angle) < 0) {
-              ctx.rotate(Math.PI);
-            }
-            this.drawCuteEyes(
-              ctx,
-              0,
-              0,
-              Math.max(4, arm * 0.19),
-              Math.max(2.1, arm * 0.088),
-              -0.3,
-              0,
-              blink,
-              '#103D4F',
-              palette.hazardAccent,
-            );
-            ctx.restore();
-          }
-
-          // 3 gently sine-waving non-lethal bioluminescent aqua tendrils below foot
-          ctx.save();
-          ctx.globalAlpha = 0.3;
-          ctx.strokeStyle = palette.ribbonGlow;
-          ctx.lineWidth = Math.max(1.1, rimPx * 0.42);
-          ctx.lineCap = 'round';
-          for (let tIdx = 0; tIdx < 3; tIdx++) {
-            const tx = -hw + arm * 0.4 + tIdx * ((w - arm * 0.8) * 0.45);
-            const wave = Math.sin(state.simTimeS * 4.6 + h.oscPhase + tIdx * 1.4) * 5 * layout.worldScale;
-            const tendrilLen = (11 + (tIdx % 2) * 4) * layout.worldScale;
+          const traceLPath = () => {
             ctx.beginPath();
-            ctx.moveTo(tx, hh + 1);
-            ctx.quadraticCurveTo(
-              tx + wave,
-              hh + tendrilLen * 0.55,
-              tx - wave * 0.6,
-              hh + tendrilLen,
-            );
+            ctx.moveTo(-hw, -hh);
+            ctx.lineTo(-hw + arm, -hh);
+            ctx.lineTo(-hw + arm, hh - arm);
+            ctx.lineTo(hw, hh - arm);
+            ctx.lineTo(hw, hh);
+            ctx.lineTo(-hw, hh);
+            ctx.closePath();
+          };
+
+          if (mat === 'neon_prism') {
+            traceLPath();
+            this.drawMatteFramedStroke(ctx, palette, boldPx, keyPx);
+            ctx.strokeStyle = palette.hazardAccent;
+            ctx.lineWidth = Math.max(1.4, rimPx * 0.58);
+            ctx.beginPath();
+            ctx.moveTo(-hw + arm * 0.5, -hh + arm * 0.3);
+            ctx.lineTo(-hw + arm * 0.5, hh - arm * 0.5);
+            ctx.lineTo(hw - arm * 0.3, hh - arm * 0.5);
+            ctx.stroke();
+          } else if (mat === 'pastel_blade') {
+            traceLPath();
+            ctx.fillStyle = `rgba(${fillRgb}, 0.14)`;
+            ctx.fill();
+            this.drawMatteFramedStroke(ctx, palette, boldPx, keyPx);
+            ctx.strokeStyle = palette.hazardAccent;
+            ctx.lineWidth = Math.max(1.3, rimPx * 0.55);
+            ctx.beginPath();
+            ctx.moveTo(-hw, -hh);
+            ctx.lineTo(-hw + arm, hh - arm);
+            ctx.lineTo(hw, hh);
+            ctx.moveTo(-hw + arm, -hh);
+            ctx.lineTo(-hw, hh);
+            ctx.lineTo(hw, hh - arm);
+            ctx.stroke();
+          } else if (mat === 'city_beam') {
+            ctx.save();
+            traceLPath();
+            ctx.clip();
+            this.fillDiagonalMatteStripes(ctx, palette, hw, hh, Math.max(2.4, arm * 0.18));
+            ctx.restore();
+            traceLPath();
+            this.drawMatteFramedStroke(ctx, palette, boldPx, keyPx);
+          } else if (mat === 'cloud_block') {
+            ctx.beginPath();
+            ctx.moveTo(-hw + keyPx, -hh + keyPx);
+            ctx.lineTo(-hw + arm - keyPx, hh - arm);
+            ctx.moveTo(-hw + arm - keyPx, -hh + keyPx);
+            ctx.lineTo(-hw + keyPx, hh - keyPx);
+            ctx.moveTo(-hw + keyPx, hh - arm + keyPx);
+            ctx.lineTo(hw - keyPx, hh - keyPx);
+            ctx.moveTo(hw - keyPx, hh - arm + keyPx);
+            ctx.lineTo(-hw + arm * 0.4, hh - keyPx);
+            this.drawMatteFramedStroke(ctx, palette, Math.max(2, boldPx * 0.82), keyPx);
+
+            traceLPath();
+            this.drawMatteFramedStroke(ctx, palette, boldPx, keyPx);
+          } else {
+            traceLPath();
+            ctx.fillStyle = `rgba(${fillRgb}, 0.18)`;
+            ctx.fill();
+            this.drawMatteFramedStroke(ctx, palette, boldPx, keyPx);
+            ctx.strokeStyle = palette.hazardAccent;
+            ctx.lineWidth = Math.max(1.4, rimPx * 0.58);
+            ctx.beginPath();
+            ctx.moveTo(-hw + arm * 0.5, -hh + arm * 0.25);
+            ctx.lineTo(-hw + arm * 0.5, hh - arm * 0.5);
+            ctx.lineTo(hw - arm * 0.25, hh - arm * 0.5);
+            ctx.moveTo(-hw + arm, hh - arm);
+            ctx.lineTo(-hw, hh);
             ctx.stroke();
           }
-          ctx.restore();
-          break;
-        }
-
-        case 'orb': {
-          const r = Math.max(8, w * TUNING.ORB_RADIUS_RATIO + 1 * layout.worldScale);
-          const tailDir = h.vx > 20 ? -1 : 1;
-          const faceDir = -tailDir;
-
-          ctx.save();
-          ctx.rotate(-h.angle);
-          const tailLen = r * 2.65;
-          const tailGrad = ctx.createLinearGradient(0, 0, tailDir * tailLen, 0);
-          tailGrad.addColorStop(0, palette.hazardRim);
-          tailGrad.addColorStop(0.42, palette.ribbonGlow);
-          tailGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
-          ctx.globalAlpha = 0.38 * pulse;
-          ctx.fillStyle = tailGrad;
-          ctx.beginPath();
-          ctx.moveTo(0, -r * 0.72);
-          ctx.lineTo(tailDir * tailLen, 0);
-          ctx.lineTo(0, r * 0.72);
-          ctx.closePath();
-          ctx.fill();
-          ctx.restore();
-
-          const orbGrad = ctx.createRadialGradient(-r * 0.25, -r * 0.25, r * 0.1, 0, 0, r);
-          if (mat === 'neon_prism') {
-            orbGrad.addColorStop(0, palette.hazardFill);
-            orbGrad.addColorStop(0.65, palette.ambientOuter);
-            orbGrad.addColorStop(1, palette.hazardFill);
-          } else {
-            orbGrad.addColorStop(0, '#FFFFFF');
-            orbGrad.addColorStop(0.62, palette.hazardFill);
-            orbGrad.addColorStop(1, lerpHexColor(palette.hazardFill, palette.hazardAccent, 0.25));
-          }
-          ctx.fillStyle = orbGrad;
-          ctx.beginPath();
-          ctx.arc(0, 0, r, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
-
-          ctx.shadowBlur = 0;
-          ctx.fillStyle = mat === 'neon_prism' ? palette.hazardAccent : 'rgba(255, 255, 255, 0.45)';
-          ctx.beginPath();
-          ctx.arc(faceDir * r * 0.18, -r * 0.26, r * 0.34, 0, Math.PI * 2);
-          ctx.fill();
-
-          if (mat === 'cloud_block') {
-            ctx.save();
-            ctx.rotate(-h.angle);
-            this.drawCuteEyes(
-              ctx,
-              faceDir * r * 0.24,
-              -r * 0.04,
-              Math.max(3, r * 0.27),
-              Math.max(1.9, r * 0.18),
-              faceDir * 0.45,
-              0,
-              blink,
-              '#103D4F',
-              palette.hazardAccent,
-            );
-            ctx.restore();
-          }
-          break;
-        }
-
-        case 'comet': {
-          const r = Math.max(9, w * TUNING.ORB_RADIUS_RATIO + 1.5 * layout.worldScale);
-          const tailDir = h.vx > 20 ? -1 : 1;
-          const faceDir = -tailDir;
-
-          // Blazing dual-tone plasma comet wake (high speed readability, zero googly eyes)
-          ctx.save();
-          ctx.rotate(-h.angle);
-          const tailLen = r * 4.4;
-          const outerTail = ctx.createLinearGradient(0, 0, tailDir * tailLen, 0);
-          outerTail.addColorStop(0, palette.hazardRim);
-          outerTail.addColorStop(0.35, palette.hazardAccent);
-          outerTail.addColorStop(1, 'rgba(255, 255, 255, 0)');
-          ctx.globalAlpha = 0.62 * pulse;
-          ctx.fillStyle = outerTail;
-          ctx.beginPath();
-          ctx.moveTo(0, -r * 1.05);
-          ctx.lineTo(tailDir * tailLen, 0);
-          ctx.lineTo(0, r * 1.05);
-          ctx.closePath();
-          ctx.fill();
-
-          ctx.globalAlpha = 0.72;
-          ctx.strokeStyle = '#FFFFFF';
-          ctx.lineWidth = Math.max(1.4, rimPx * 0.65);
-          ctx.beginPath();
-          ctx.moveTo(tailDir * r * 0.4, -r * 0.42);
-          ctx.lineTo(tailDir * tailLen * 0.78, -r * 0.1);
-          ctx.moveTo(tailDir * r * 0.4, r * 0.42);
-          ctx.lineTo(tailDir * tailLen * 0.78, r * 0.1);
-          ctx.stroke();
-
-          // White-hot leading bow shock arc
-          ctx.strokeStyle = '#FFFFFF';
-          ctx.lineWidth = Math.max(1.8, rimPx * 0.8);
-          ctx.globalAlpha = 0.85;
-          ctx.beginPath();
-          ctx.arc(0, 0, r * 1.24, faceDir > 0 ? -0.95 : Math.PI - 0.95, faceDir > 0 ? 0.95 : Math.PI + 0.95);
-          ctx.stroke();
-          ctx.restore();
-
-          const coreGrad = ctx.createRadialGradient(faceDir * r * 0.25, 0, r * 0.1, 0, 0, r);
-          if (mat === 'neon_prism') {
-            coreGrad.addColorStop(0, palette.hazardFill);
-            coreGrad.addColorStop(0.58, palette.ambientOuter);
-            coreGrad.addColorStop(1, palette.hazardFill);
-          } else {
-            coreGrad.addColorStop(0, '#FFFFFF');
-            coreGrad.addColorStop(0.58, palette.hazardFill);
-            coreGrad.addColorStop(1, lerpHexColor(palette.hazardFill, palette.hazardRim, 0.2));
-          }
-          ctx.fillStyle = coreGrad;
-          ctx.beginPath();
-          ctx.arc(0, 0, r, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
-
-          ctx.shadowBlur = 0;
-          // Faceted fiery core diamond inside the meteor head
-          ctx.fillStyle = palette.hazardAccent;
-          ctx.beginPath();
-          ctx.moveTo(faceDir * r * 0.56, 0);
-          ctx.lineTo(0, -r * 0.42);
-          ctx.lineTo(-faceDir * r * 0.46, 0);
-          ctx.lineTo(0, r * 0.42);
-          ctx.closePath();
-          ctx.fill();
-          ctx.fillStyle = '#FFFFFF';
-          ctx.beginPath();
-          ctx.arc(faceDir * r * 0.16, 0, Math.max(2, r * 0.2), 0, Math.PI * 2);
-          ctx.fill();
           break;
         }
 
         case 'stalactite': {
-          // D3 Faceted Obsidian Crystal Spire (geometric runes, zero googly eyes)
           const dir = h.anchorTop === false ? -1 : 1;
           const hw = w * 0.5;
-          const tipW = hw * TUNING.STALACTITE_TIP_WIDTH_RATIO;
-          const midY = dir * ht * 0.54;
           const tipY = dir * ht;
+          const traceSpire = () => {
+            ctx.beginPath();
+            ctx.moveTo(-hw, 0);
+            ctx.lineTo(hw, 0);
+            ctx.lineTo(0, tipY);
+            ctx.closePath();
+          };
 
-          const spireGrad = ctx.createLinearGradient(-hw, 0, hw, tipY);
-          spireGrad.addColorStop(0, palette.hazardAccent);
-          spireGrad.addColorStop(0.4, palette.hazardFill);
-          spireGrad.addColorStop(1, lerpHexColor(palette.hazardFill, palette.ambientOuter, 0.16));
-          ctx.fillStyle = spireGrad;
+          if (mat === 'neon_prism') {
+            traceSpire();
+            this.drawMatteFramedStroke(ctx, palette, boldPx, keyPx);
+            ctx.strokeStyle = palette.hazardAccent;
+            ctx.lineWidth = Math.max(1.3, rimPx * 0.55);
+            ctx.beginPath();
+            ctx.moveTo(-hw * 0.52, dir * ht * 0.18);
+            ctx.lineTo(hw * 0.52, dir * ht * 0.18);
+            ctx.lineTo(0, tipY * 0.72);
+            ctx.closePath();
+            ctx.stroke();
+          } else if (mat === 'pastel_blade') {
+            ctx.fillStyle = `rgba(${fillRgb}, 0.16)`;
+            ctx.beginPath();
+            ctx.moveTo(-hw, 0);
+            ctx.lineTo(hw, 0);
+            ctx.lineTo(0, tipY);
+            ctx.closePath();
+            ctx.moveTo(-hw * 0.42, dir * ht * 0.14);
+            ctx.lineTo(0, dir * ht * 0.56);
+            ctx.lineTo(hw * 0.42, dir * ht * 0.14);
+            ctx.closePath();
+            ctx.fill('evenodd');
 
+            traceSpire();
+            this.drawMatteFramedStroke(ctx, palette, boldPx, keyPx);
+            ctx.strokeStyle = palette.hazardAccent;
+            ctx.lineWidth = Math.max(1.3, rimPx * 0.55);
+            ctx.beginPath();
+            ctx.moveTo(-hw * 0.42, dir * ht * 0.14);
+            ctx.lineTo(0, dir * ht * 0.56);
+            ctx.lineTo(hw * 0.42, dir * ht * 0.14);
+            ctx.closePath();
+            ctx.stroke();
+          } else if (mat === 'city_beam') {
+            ctx.save();
+            traceSpire();
+            ctx.clip();
+            this.fillDiagonalMatteStripes(ctx, palette, hw, ht, Math.max(2.4, w * 0.09));
+            ctx.restore();
+            traceSpire();
+            this.drawMatteFramedStroke(ctx, palette, boldPx, keyPx);
+          } else if (mat === 'cloud_block') {
+            ctx.beginPath();
+            ctx.moveTo(-hw * 0.72, dir * ht * 0.08);
+            ctx.lineTo(hw * 0.42, dir * ht * 0.52);
+            ctx.moveTo(hw * 0.72, dir * ht * 0.08);
+            ctx.lineTo(-hw * 0.42, dir * ht * 0.52);
+            this.drawMatteFramedStroke(ctx, palette, Math.max(2, boldPx * 0.8), keyPx);
+            traceSpire();
+            this.drawMatteFramedStroke(ctx, palette, boldPx, keyPx);
+          } else {
+            // Faceted twin-ridge crystal silhouette
+            ctx.beginPath();
+            ctx.moveTo(-hw, 0);
+            ctx.lineTo(-hw * 0.28, dir * ht * 0.24);
+            ctx.lineTo(0, 0);
+            ctx.lineTo(hw * 0.28, dir * ht * 0.24);
+            ctx.lineTo(hw, 0);
+            ctx.lineTo(0, tipY);
+            ctx.closePath();
+            ctx.fillStyle = `rgba(${fillRgb}, 0.18)`;
+            ctx.fill();
+            this.drawMatteFramedStroke(ctx, palette, boldPx, keyPx);
+
+            ctx.strokeStyle = palette.hazardAccent;
+            ctx.lineWidth = Math.max(1.3, rimPx * 0.55);
+            ctx.beginPath();
+            ctx.moveTo(0, dir * ht * 0.12);
+            ctx.lineTo(0, tipY * 0.88);
+            ctx.stroke();
+          }
+          break;
+        }
+
+        case 'orb':
+        case 'comet': {
+          const r = Math.max(8, w * TUNING.ORB_RADIUS_RATIO + layout.worldScale);
           ctx.beginPath();
-          ctx.moveTo(-hw, 0);
-          ctx.lineTo(hw, 0);
-          ctx.lineTo(hw * 0.78, midY);
-          ctx.lineTo(tipW * 0.42, tipY - dir * 4);
-          ctx.lineTo(0, tipY);
-          ctx.lineTo(-tipW * 0.42, tipY - dir * 4);
-          ctx.lineTo(-hw * 0.78, midY);
-          ctx.closePath();
+          ctx.arc(0, 0, r, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(${fillRgb}, 0.14)`;
           ctx.fill();
-          ctx.stroke();
+          this.drawMatteFramedStroke(ctx, palette, boldPx, keyPx);
 
-          ctx.shadowBlur = 0;
-          // Left specular crystal bevel sheen
-          ctx.fillStyle = mat === 'neon_prism' ? `rgba(${accRgb}, 0.22)` : 'rgba(255, 255, 255, 0.48)';
-          ctx.beginPath();
-          ctx.moveTo(-hw * 0.85, 0);
-          ctx.lineTo(0, 0);
-          ctx.lineTo(0, tipY);
-          ctx.lineTo(-tipW * 0.42, tipY - dir * 4);
-          ctx.lineTo(-hw * 0.74, midY);
-          ctx.closePath();
-          ctx.fill();
-
-          // Luminous etched rune conduit & crystal diamond node
           ctx.strokeStyle = palette.hazardAccent;
-          ctx.globalAlpha = 0.78;
-          ctx.lineWidth = Math.max(1.3, rimPx * 0.48);
+          ctx.lineWidth = Math.max(1.3, rimPx * 0.55);
           ctx.beginPath();
-          ctx.moveTo(0, dir * 10);
-          ctx.lineTo(0, tipY - dir * 12);
+          ctx.arc(0, 0, r * 0.48, 0, Math.PI * 2);
           ctx.stroke();
-
-          const runeY = dir * ht * 0.34;
-          const runeR = Math.max(4, hw * 0.3);
-          ctx.fillStyle = palette.hazardAccent;
-          ctx.beginPath();
-          ctx.moveTo(0, runeY - runeR * 1.3);
-          ctx.lineTo(runeR * 0.7, runeY);
-          ctx.lineTo(0, runeY + runeR * 1.3);
-          ctx.lineTo(-runeR * 0.7, runeY);
-          ctx.closePath();
-          ctx.fill();
-          ctx.globalAlpha = 1;
           break;
         }
 
         case 'pendulum': {
-          // D3 Ornate Astral Censer Pendulum (segmented energy chain + faceted prism bob)
           const dir = h.anchorTop === false ? -1 : 1;
           const bx = Math.sin(h.angle) * ht;
           const by = dir * Math.cos(h.angle) * ht;
           const bobR = w * 0.5;
-
-          ctx.shadowBlur = 0;
-          const swingAmp = h.swingAmp ?? 0.45;
-          ctx.save();
-          ctx.globalAlpha = 0.24;
           ctx.strokeStyle = palette.hazardRim;
-          ctx.lineWidth = Math.max(1.2, rimPx * 0.4);
-          ctx.setLineDash([5, 6]);
-          ctx.beginPath();
-          const a0 = dir > 0 ? Math.PI * 0.5 - swingAmp : -Math.PI * 0.5 - swingAmp;
-          const a1 = dir > 0 ? Math.PI * 0.5 + swingAmp : -Math.PI * 0.5 + swingAmp;
-          ctx.arc(0, 0, ht, a0, a1);
-          ctx.stroke();
-          ctx.setLineDash([]);
-          ctx.restore();
-
-          // Luminous segmented energy chain
-          ctx.strokeStyle = palette.hazardRim;
-          ctx.lineWidth = Math.max(2.5, TUNING.PENDULUM_ROD_HALF_WIDTH_U * 1.45 * layout.worldScale);
+          ctx.lineWidth = Math.max(2, TUNING.PENDULUM_ROD_HALF_WIDTH_U * layout.worldScale);
           ctx.beginPath();
           ctx.moveTo(0, 0);
           ctx.lineTo(bx, by);
           ctx.stroke();
 
-          ctx.fillStyle = palette.hazardAccent;
-          for (let k = 1; k <= 3; k++) {
-            const f = k * 0.22;
-            ctx.beginPath();
-            ctx.arc(bx * f, by * f, Math.max(2, bobR * 0.14), 0, Math.PI * 2);
-            ctx.fill();
-          }
-
-          // Diamond anchor crystal
-          const pivR = Math.max(5, bobR * 0.36);
-          ctx.fillStyle = palette.hazardAccent;
           ctx.beginPath();
-          ctx.moveTo(0, -pivR);
-          ctx.lineTo(pivR, 0);
-          ctx.lineTo(0, pivR);
-          ctx.lineTo(-pivR, 0);
-          ctx.closePath();
+          ctx.arc(bx, by, bobR, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(${fillRgb}, 0.16)`;
           ctx.fill();
-
-          // Faceted octagonal censer bob with bright 3u rim & inner crystal star
-          ctx.shadowColor = palette.ribbonGlow;
-          ctx.shadowBlur = 13 * pulse;
-          ctx.fillStyle = palette.hazardFill;
-          ctx.strokeStyle = palette.hazardRim;
-          ctx.lineWidth = rimPx;
-          ctx.beginPath();
-          for (let v = 0; v < 8; v++) {
-            const va = h.angle + (v * Math.PI) / 4;
-            const px = bx + Math.cos(va) * bobR;
-            const py = by + Math.sin(va) * bobR;
-            if (v === 0) ctx.moveTo(px, py);
-            else ctx.lineTo(px, py);
-          }
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
-
-          ctx.shadowBlur = 0;
-          ctx.strokeStyle = palette.hazardAccent;
-          ctx.lineWidth = Math.max(1.4, rimPx * 0.45);
-          ctx.beginPath();
-          ctx.arc(bx, by, bobR * 0.54, 0, Math.PI * 2);
-          ctx.stroke();
-
-          const coreR = Math.max(3.5, bobR * 0.32);
-          ctx.fillStyle = '#FFFFFF';
-          ctx.beginPath();
-          ctx.moveTo(bx, by - coreR);
-          ctx.lineTo(bx + coreR, by);
-          ctx.lineTo(bx, by + coreR);
-          ctx.lineTo(bx - coreR, by);
-          ctx.closePath();
-          ctx.fill();
+          this.drawMatteFramedStroke(ctx, palette, boldPx, keyPx);
           break;
         }
 
         case 'pulse_ring': {
-          // D4 Solar Eclipse Corona Ring (dramatic eclipsed core + golden corona + rotating solar flares)
-          const baseR = w * 0.5;
           const liveR = (h.liveRadius ?? h.width * 0.5) * layout.worldScale;
-          const maxR = baseR * (1 + (h.pulseAmp ?? 0));
-
-          // Dashed outer max-expansion fairness ring
-          ctx.shadowBlur = 0;
-          ctx.save();
-          ctx.globalAlpha = 0.28;
-          ctx.strokeStyle = palette.hazardRim;
-          ctx.lineWidth = Math.max(1.2, rimPx * 0.42);
-          ctx.setLineDash([6, 6]);
-          ctx.beginPath();
-          ctx.arc(0, 0, maxR, 0, Math.PI * 2);
-          ctx.stroke();
-          ctx.setLineDash([]);
-          ctx.restore();
-
-          // Soft luminous corona bloom around rim
-          const haloGrad = ctx.createRadialGradient(0, 0, liveR * 0.72, 0, 0, liveR * 1.24);
-          haloGrad.addColorStop(0, `rgba(${rimRgb}, 0)`);
-          haloGrad.addColorStop(0.55, `rgba(${accRgb}, 0.28)`);
-          haloGrad.addColorStop(1, `rgba(${rimRgb}, 0)`);
-          ctx.fillStyle = haloGrad;
-          ctx.beginPath();
-          ctx.arc(0, 0, liveR * 1.24, 0, Math.PI * 2);
-          ctx.fill();
-
-          // Dimension-specific pulse core + crisp rim
-          ctx.shadowColor = palette.hazardRim;
-          ctx.shadowBlur = 14 * pulse;
-          const eGrad = ctx.createRadialGradient(0, 0, liveR * 0.1, 0, 0, liveR);
-          if (mat === 'neon_prism') {
-            eGrad.addColorStop(0, palette.ambientOuter);
-            eGrad.addColorStop(0.7, palette.hazardFill);
-            eGrad.addColorStop(1, palette.ambientOuter);
-          } else {
-            eGrad.addColorStop(0, '#FFFFFF');
-            eGrad.addColorStop(0.65, palette.hazardFill);
-            eGrad.addColorStop(1, lerpHexColor(palette.hazardFill, palette.hazardRim, 0.22));
-          }
-          ctx.fillStyle = eGrad;
-          ctx.strokeStyle = palette.hazardRim;
-          ctx.lineWidth = rimPx;
           ctx.beginPath();
           ctx.arc(0, 0, liveR, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
-
-          ctx.shadowBlur = 0;
-          // Bright inner corona ring
+          this.drawMatteFramedStroke(ctx, palette, boldPx, keyPx);
           ctx.strokeStyle = palette.hazardAccent;
-          ctx.lineWidth = Math.max(1.6, rimPx * 0.5);
+          ctx.lineWidth = Math.max(1.3, rimPx * 0.55);
           ctx.beginPath();
-          ctx.arc(0, 0, liveR * 0.64, 0, Math.PI * 2);
+          ctx.arc(0, 0, liveR * 0.55, 0, Math.PI * 2);
           ctx.stroke();
-
-          // 4 rotating curved solar flare arcs
-          ctx.strokeStyle = palette.hazardAccent;
-          ctx.lineWidth = Math.max(1.6, rimPx * 0.55);
-          ctx.lineCap = 'round';
-          for (let f = 0; f < 4; f++) {
-            const a0 = state.simTimeS * 1.6 + h.oscPhase + (f * Math.PI) / 2;
-            ctx.beginPath();
-            ctx.arc(0, 0, liveR * 0.84, a0, a0 + 0.58);
-            ctx.stroke();
-          }
-
-          // Crisp center star glint
-          const glintR = Math.max(4, liveR * 0.16);
-          ctx.fillStyle = '#FFFFFF';
-          ctx.beginPath();
-          ctx.moveTo(0, -glintR);
-          ctx.lineTo(glintR * 0.5, 0);
-          ctx.lineTo(0, glintR);
-          ctx.lineTo(-glintR * 0.5, 0);
-          ctx.closePath();
-          ctx.fill();
           break;
         }
 
         case 'twin_petal': {
-          // D2 Bi-Color Geometric Astral Moth / Twin-Leaf Sculpture (inspired by reference purple world!)
-          // Alternating iridescent royal-amethyst & moonlight-lilac/pearl crystal wings + orchid-blossom 3u rim
           const halfLen = w * 0.5;
           const halfThick = ht * 0.5;
           const spread = TUNING.TWIN_PETAL_HALF_ANGLE_RAD;
-          const flutter = Math.sin(state.simTimeS * 8.2 + h.oscPhase) * 0.08;
-          const angles = [-spread + flutter, spread - flutter];
-
-          for (let bIdx = 0; bIdx < angles.length; bIdx++) {
-            const bladeAngle = angles[bIdx];
+          for (const bladeAngle of [-spread, spread] as const) {
             ctx.save();
             ctx.rotate(bladeAngle);
-
-          const wingGrad = ctx.createLinearGradient(-halfLen, 0, halfLen, 0);
-          wingGrad.addColorStop(0, palette.hazardAccent);
-          wingGrad.addColorStop(0.4, palette.hazardFill);
-          wingGrad.addColorStop(1, lerpHexColor(palette.hazardFill, palette.ambientOuter, 0.14));
-          ctx.fillStyle = wingGrad;
-
             ctx.beginPath();
             ctx.moveTo(-halfLen, 0);
-            ctx.quadraticCurveTo(-halfLen * 0.42, -halfThick * 1.18, 0, -halfThick * 0.92);
-            ctx.quadraticCurveTo(halfLen * 0.42, -halfThick * 1.18, halfLen, 0);
-            ctx.quadraticCurveTo(halfLen * 0.42, halfThick * 1.18, 0, halfThick * 0.92);
-            ctx.quadraticCurveTo(-halfLen * 0.42, halfThick * 1.18, -halfLen, 0);
+            ctx.lineTo(0, -halfThick);
+            ctx.lineTo(halfLen, 0);
+            ctx.lineTo(0, halfThick);
             ctx.closePath();
+            ctx.fillStyle = `rgba(${fillRgb}, 0.14)`;
             ctx.fill();
-            ctx.stroke();
-
-            // Luminous bi-color inner petal inlay (echoing reference video's sculptural lavender + pearl leaf!)
-            ctx.shadowBlur = 0;
-            ctx.fillStyle = bIdx === 0 ? 'rgba(218, 172, 255, 0.24)' : 'rgba(240, 232, 198, 0.22)';
-            ctx.beginPath();
-            ctx.moveTo(0, -halfThick * 0.65);
-            ctx.quadraticCurveTo(halfLen * 0.45, -halfThick * 0.72, halfLen * 0.76, 0);
-            ctx.lineTo(0, 0);
-            ctx.closePath();
-            ctx.fill();
-
-            ctx.strokeStyle = 'rgba(235, 196, 255, 0.36)';
-            ctx.lineWidth = Math.max(1, rimPx * 0.4);
-            ctx.beginPath();
-            ctx.moveTo(-halfLen * 0.76, 0);
-            ctx.lineTo(halfLen * 0.76, 0);
-            ctx.stroke();
-
-            ctx.fillStyle = 'rgba(255, 228, 152, 0.72)';
-            ctx.beginPath();
-            ctx.arc(halfLen * 0.54, 0, Math.max(1.5, halfThick * 0.22), 0, Math.PI * 2);
-            ctx.arc(-halfLen * 0.54, 0, Math.max(1.5, halfThick * 0.22), 0, Math.PI * 2);
-            ctx.fill();
+            this.drawMatteFramedStroke(ctx, palette, boldPx, keyPx);
             ctx.restore();
           }
-
-          // Amethyst jewel moth body + cute upright eyes + delicate curly lilac antennae
-          ctx.shadowBlur = 0;
-          ctx.save();
-          ctx.rotate(-h.angle);
-          const coreR = Math.max(6, halfThick * 0.78);
-          ctx.fillStyle = palette.hazardFill;
-          ctx.strokeStyle = palette.hazardRim;
-          ctx.lineWidth = Math.max(1.8, rimPx * 0.8);
-          ctx.beginPath();
-          ctx.ellipse(0, 0, coreR * 0.95, coreR * 1.18, 0, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
-
-          ctx.save();
-          ctx.globalAlpha = 0.4;
-          ctx.strokeStyle = palette.ribbonGlow;
-          ctx.lineWidth = Math.max(1, rimPx * 0.42);
-          ctx.lineCap = 'round';
-          for (const aSide of [-1, 1] as const) {
-            ctx.beginPath();
-            ctx.moveTo(aSide * coreR * 0.35, -coreR * 1.05);
-            ctx.quadraticCurveTo(
-              aSide * coreR * 1.1,
-              -coreR * 1.95,
-              aSide * coreR * 1.5,
-              -coreR * 1.55,
-            );
-            ctx.stroke();
-          }
-          ctx.restore();
-
-          if (mat === 'cloud_block') {
-            this.drawCuteEyes(
-              ctx,
-              0,
-              -coreR * 0.08,
-              Math.max(2.6, coreR * 0.38),
-              Math.max(1.6, coreR * 0.24),
-              -0.3,
-              0,
-              blink,
-              '#103D4F',
-              palette.hazardAccent,
-            );
-          } else {
-            const gR = Math.max(3, coreR * 0.48);
-            ctx.fillStyle = palette.hazardAccent;
-            ctx.beginPath();
-            ctx.moveTo(0, -gR);
-            ctx.lineTo(gR, 0);
-            ctx.lineTo(0, gR);
-            ctx.lineTo(-gR, 0);
-            ctx.closePath();
-            ctx.fill();
-          }
-          ctx.restore();
           break;
         }
 
         case 'crystal_cross':
         default: {
-          // D2 Spinning Astral Crystal Pinwheel / Origami Star-Windmill (echoing reference video!)
           const halfLen = w * 0.5;
           const halfThick = ht * 0.5;
           const tip = halfThick * 0.85;
-
-          const pinGrad = ctx.createRadialGradient(0, 0, halfThick * 0.4, 0, 0, halfLen);
-          pinGrad.addColorStop(0, palette.hazardAccent);
-          pinGrad.addColorStop(0.5, palette.hazardFill);
-          pinGrad.addColorStop(1, lerpHexColor(palette.hazardFill, palette.ambientOuter, 0.14));
-          ctx.fillStyle = pinGrad;
-
-          ctx.beginPath();
-          for (let arm = 0; arm < 4; arm++) {
-            const a = (arm * Math.PI) / 2;
-            const ca = Math.cos(a);
-            const sa = Math.sin(a);
-            const px = (lx: number, ly: number) => lx * ca - ly * sa;
-            const py = (lx: number, ly: number) => lx * sa + ly * ca;
-
-            if (arm === 0) {
-              ctx.moveTo(px(halfThick, -halfThick), py(halfThick, -halfThick));
-            } else {
-              ctx.lineTo(px(halfThick, -halfThick), py(halfThick, -halfThick));
+          const traceCrossPath = () => {
+            ctx.beginPath();
+            for (let arm = 0; arm < 4; arm++) {
+              const a = (arm * Math.PI) / 2;
+              const ca = Math.cos(a);
+              const sa = Math.sin(a);
+              const px = (lx: number, ly: number) => lx * ca - ly * sa;
+              const py = (lx: number, ly: number) => lx * sa + ly * ca;
+              if (arm === 0) {
+                ctx.moveTo(px(halfThick, -halfThick), py(halfThick, -halfThick));
+              } else {
+                ctx.lineTo(px(halfThick, -halfThick), py(halfThick, -halfThick));
+              }
+              ctx.lineTo(px(halfLen - tip, -halfThick), py(halfLen - tip, -halfThick));
+              ctx.lineTo(px(halfLen, 0), py(halfLen, 0));
+              ctx.lineTo(px(halfLen - tip, halfThick), py(halfLen - tip, halfThick));
+              ctx.lineTo(px(halfThick, halfThick), py(halfThick, halfThick));
             }
-            ctx.lineTo(px(halfLen - tip, -halfThick), py(halfLen - tip, -halfThick));
-            ctx.lineTo(px(halfLen, 0), py(halfLen, 0));
-            ctx.lineTo(px(halfLen - tip, halfThick), py(halfLen - tip, halfThick));
-            ctx.lineTo(px(halfThick, halfThick), py(halfThick, halfThick));
-          }
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
-
-          ctx.shadowBlur = 0;
-          // Faceted frosted-lilac crystal half-blade sheen (creates authentic spinning origami prism light!)
-          ctx.fillStyle = 'rgba(230, 190, 255, 0.22)';
-          for (let arm = 0; arm < 4; arm++) {
-            const a = (arm * Math.PI) / 2;
-            const ca = Math.cos(a);
-            const sa = Math.sin(a);
-            const px = (lx: number, ly: number) => lx * ca - ly * sa;
-            const py = (lx: number, ly: number) => lx * sa + ly * ca;
-            ctx.beginPath();
-            ctx.moveTo(px(halfThick, 0), py(halfThick, 0));
-            ctx.lineTo(px(halfThick, -halfThick * 0.85), py(halfThick, -halfThick * 0.85));
-            ctx.lineTo(px(halfLen - tip, -halfThick * 0.85), py(halfLen - tip, -halfThick * 0.85));
-            ctx.lineTo(px(halfLen * 0.94, 0), py(halfLen * 0.94, 0));
             ctx.closePath();
-            ctx.fill();
-          }
+          };
 
-          // Origami crease ribs
-          ctx.strokeStyle = 'rgba(255, 240, 200, 0.34)';
-          ctx.lineWidth = Math.max(1, rimPx * 0.38);
-          const ribInner = halfThick * 1.08;
-          ctx.beginPath();
-          ctx.moveTo(-halfLen * 0.84, 0);
-          ctx.lineTo(-ribInner, 0);
-          ctx.moveTo(ribInner, 0);
-          ctx.lineTo(halfLen * 0.84, 0);
-          ctx.moveTo(0, -halfLen * 0.84);
-          ctx.lineTo(0, -ribInner);
-          ctx.moveTo(0, ribInner);
-          ctx.lineTo(0, halfLen * 0.84);
-          ctx.stroke();
-
-          const starGlow = ctx.createRadialGradient(0, 0, 1, 0, 0, halfThick * 1.65);
-          starGlow.addColorStop(0, 'rgba(255, 224, 140, 0.44)');
-          starGlow.addColorStop(0.55, 'rgba(230, 168, 255, 0.16)');
-          starGlow.addColorStop(1, 'rgba(230, 168, 255, 0)');
-          ctx.fillStyle = starGlow;
-          ctx.beginPath();
-          ctx.arc(0, 0, halfThick * 1.65, 0, Math.PI * 2);
-          ctx.fill();
-
-          ctx.save();
-          ctx.rotate(-h.angle);
-          if (mat === 'cloud_block') {
-            this.drawCuteEyes(
-              ctx,
-              0,
-              0,
-              Math.max(4, halfThick * 0.48),
-              Math.max(2.2, halfThick * 0.3),
-              0,
-              0,
-              blink,
-              '#103D4F',
-              palette.hazardAccent,
-            );
-          } else {
-            const hubR = Math.max(3.5, halfThick * 0.65);
-            ctx.fillStyle = '#FFFFFF';
-            ctx.strokeStyle = palette.hazardRim;
-            ctx.lineWidth = Math.max(1.4, rimPx * 0.55);
+          if (mat === 'neon_prism') {
+            traceCrossPath();
+            this.drawMatteFramedStroke(ctx, palette, boldPx, keyPx);
+            const hubR = Math.max(4, halfThick * 0.72);
+            ctx.strokeStyle = palette.hazardAccent;
+            ctx.lineWidth = Math.max(1.3, rimPx * 0.55);
             ctx.beginPath();
-            ctx.arc(0, 0, hubR, 0, Math.PI * 2);
+            ctx.moveTo(0, -hubR);
+            ctx.lineTo(hubR, 0);
+            ctx.lineTo(0, hubR);
+            ctx.lineTo(-hubR, 0);
+            ctx.closePath();
+            ctx.stroke();
+          } else if (mat === 'pastel_blade') {
+            // 4 open origami triangles radiating from hollow hub
+            ctx.beginPath();
+            for (let arm = 0; arm < 4; arm++) {
+              const a = (arm * Math.PI) / 2;
+              const ca = Math.cos(a);
+              const sa = Math.sin(a);
+              const px = (lx: number, ly: number) => lx * ca - ly * sa;
+              const py = (lx: number, ly: number) => lx * sa + ly * ca;
+              ctx.moveTo(px(halfThick * 0.85, -halfThick), py(halfThick * 0.85, -halfThick));
+              ctx.lineTo(px(halfLen, 0), py(halfLen, 0));
+              ctx.lineTo(px(halfThick * 0.85, halfThick), py(halfThick * 0.85, halfThick));
+              ctx.closePath();
+            }
+            ctx.fillStyle = `rgba(${fillRgb}, 0.16)`;
             ctx.fill();
+            this.drawMatteFramedStroke(ctx, palette, boldPx, keyPx);
+          } else if (mat === 'city_beam') {
+            ctx.save();
+            traceCrossPath();
+            ctx.clip();
+            this.fillDiagonalMatteStripes(ctx, palette, halfLen, halfLen, Math.max(2.2, halfThick * 0.25));
+            ctx.restore();
+            traceCrossPath();
+            this.drawMatteFramedStroke(ctx, palette, boldPx, keyPx);
+          } else if (mat === 'cloud_block') {
+            // Clean skeletal X + double crossbars with open center ring
+            const armReach = halfLen * 0.92;
+            ctx.beginPath();
+            ctx.moveTo(-armReach, 0);
+            ctx.lineTo(armReach, 0);
+            ctx.moveTo(0, -armReach);
+            ctx.lineTo(0, armReach);
+            ctx.moveTo(-armReach * 0.55, -armReach * 0.55);
+            ctx.lineTo(armReach * 0.55, armReach * 0.55);
+            ctx.moveTo(armReach * 0.55, -armReach * 0.55);
+            ctx.lineTo(-armReach * 0.55, armReach * 0.55);
+            this.drawMatteFramedStroke(ctx, palette, boldPx, keyPx);
+
+            ctx.beginPath();
+            ctx.arc(0, 0, Math.max(4, halfThick * 0.72), 0, Math.PI * 2);
+            ctx.fillStyle = palette.bgMid1;
+            ctx.fill();
+            this.drawMatteFramedStroke(ctx, palette, boldPx * 0.85, keyPx);
+          } else {
+            // Faceted 4-point crystal ridge star with crisp creases
+            traceCrossPath();
+            ctx.fillStyle = `rgba(${fillRgb}, 0.18)`;
+            ctx.fill();
+            this.drawMatteFramedStroke(ctx, palette, boldPx, keyPx);
+            ctx.strokeStyle = palette.hazardAccent;
+            ctx.lineWidth = Math.max(1.3, rimPx * 0.55);
+            ctx.beginPath();
+            ctx.moveTo(-halfLen * 0.88, 0);
+            ctx.lineTo(halfLen * 0.88, 0);
+            ctx.moveTo(0, -halfLen * 0.88);
+            ctx.lineTo(0, halfLen * 0.88);
             ctx.stroke();
           }
-          ctx.restore();
           break;
         }
       }
@@ -2640,8 +2256,7 @@ export class RiftlineRenderer {
       ctx.save();
       ctx.translate(pos.x, pos.y);
       ctx.rotate(state.simTimeS * 1.4 + s.pulsePhase);
-      ctx.shadowColor = 'rgba(255, 196, 0, 0.55)';
-      ctx.shadowBlur = 10;
+      ctx.shadowBlur = 0;
       const goldGrad = ctx.createLinearGradient(-r, -r, r, r);
       goldGrad.addColorStop(0, '#FFE866');
       goldGrad.addColorStop(0.5, '#FFD700');
@@ -2709,8 +2324,7 @@ export class RiftlineRenderer {
       shellGrad.addColorStop(0, 'rgba(255, 250, 210, 0.55)');
       shellGrad.addColorStop(0.65, 'rgba(130, 238, 255, 0.24)');
       shellGrad.addColorStop(1, 'rgba(8, 22, 38, 0.65)');
-      ctx.shadowColor = 'rgba(8, 18, 32, 0.45)';
-      ctx.shadowBlur = 9;
+      ctx.shadowBlur = 0;
       ctx.fillStyle = shellGrad;
       ctx.strokeStyle = '#FFFFFF';
       ctx.lineWidth = Math.max(1.8, 2.4 * layout.worldScale);
@@ -2836,9 +2450,8 @@ export class RiftlineRenderer {
     ctx.fillStyle = veilGrad;
     ctx.fillRect(sx - curtainHalfW, topY, curtainHalfW * 2, fullH);
 
-    // Crisp luminous vertical light beam core (unmissable beacon line)
-    ctx.shadowColor = '#FFFFFF';
-    ctx.shadowBlur = 16 + burst * 22;
+    // Crisp vertical light beam core (clean matte line, zero heavy neon blur)
+    ctx.shadowBlur = 0;
     ctx.strokeStyle = '#FFFFFF';
     ctx.lineWidth = Math.max(3, (4.5 + burst * 8) * worldScale);
     ctx.beginPath();
@@ -3016,7 +2629,7 @@ export class RiftlineRenderer {
 
     const boostRing = palette.hazardAccent;
     ctx.shadowColor = TUNING.RIBBON_DROP_SHADOW_COLOR;
-    ctx.shadowBlur = 8 + boost * 6;
+    ctx.shadowBlur = 2;
 
     switch (state.equippedSkin) {
       case 'cosmic_donut': {

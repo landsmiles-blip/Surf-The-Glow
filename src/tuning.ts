@@ -436,7 +436,7 @@ export const REALMS: readonly RealmPalette[] = [
     peakTop: '#133F82', peakBot: '#1B529E', wispRgb: '214, 240, 255', deckRgb: '234, 248, 255',
     ribbonPrimary: '#FFFFFF', ribbonGlow: '#BCE4FF', ribbonShimmer: '#F2FAFF',
     travelerCore: '#FFFFFF', travelerRing: '#BCE4FF',
-    hazardFill: '#D91432', hazardRim: '#FFFFFF', hazardAccent: '#FF4D6D', hazardGlow: 'rgba(255, 77, 109, 0.44)',
+    hazardFill: '#C25400', hazardRim: '#FFFFFF', hazardAccent: '#FFB45A', hazardGlow: 'rgba(10, 20, 36, 0.14)',
     shardFill: '#FFD700', shardRim: '#8C4F00', portalOuter: '#9CE4FF', portalInner: '#FFFFFF', telegraphColor: '#FF4E5B',
   },
   // L2 — Sage Green (149°, dH=66°) + Shouting Deep Crimson
@@ -447,7 +447,7 @@ export const REALMS: readonly RealmPalette[] = [
     peakTop: '#184A30', peakBot: '#21613F', wispRgb: '214, 255, 232', deckRgb: '234, 255, 243',
     ribbonPrimary: '#FFFFFF', ribbonGlow: '#BEFFE0', ribbonShimmer: '#F2FFF8',
     travelerCore: '#FFFFFF', travelerRing: '#BEFFE0',
-    hazardFill: '#B8082A', hazardRim: '#FFFFFF', hazardAccent: '#FF3B66', hazardGlow: 'rgba(255, 59, 102, 0.46)',
+    hazardFill: '#7C2CFF', hazardRim: '#FFFFFF', hazardAccent: '#CDB0FF', hazardGlow: 'rgba(10, 20, 36, 0.14)',
     shardFill: '#FFD700', shardRim: '#8C4F00', portalOuter: '#9EFFD0', portalInner: '#FFFFFF', telegraphColor: '#FF4E5B',
   },
   // L3 — Twilight Violet (268°, dH=119°) + Shouting Electric Rose-Red
@@ -458,7 +458,7 @@ export const REALMS: readonly RealmPalette[] = [
     peakTop: '#3B1A63', peakBot: '#4C247D', wispRgb: '240, 222, 255', deckRgb: '248, 236, 255',
     ribbonPrimary: '#FFFFFF', ribbonGlow: '#E4C4FF', ribbonShimmer: '#FAF2FF',
     travelerCore: '#FFFFFF', travelerRing: '#E4C4FF',
-    hazardFill: '#DC1650', hazardRim: '#FFFFFF', hazardAccent: '#FF7AA4', hazardGlow: 'rgba(255, 92, 146, 0.46)',
+    hazardFill: '#FFFFFF', hazardRim: '#10234A', hazardAccent: '#A9BCE0', hazardGlow: 'rgba(10, 20, 36, 0.14)',
     shardFill: '#FFD700', shardRim: '#8C4F00', portalOuter: '#E4C4FF', portalInner: '#FFFFFF', telegraphColor: '#FF4E5B',
   },
   // L4 — Electric Sky Cyan (194°, dH=74°) + Shouting Magenta
@@ -469,7 +469,7 @@ export const REALMS: readonly RealmPalette[] = [
     peakTop: '#094E69', peakBot: '#0F6787', wispRgb: '212, 250, 255', deckRgb: '234, 252, 255',
     ribbonPrimary: '#FFFFFF', ribbonGlow: '#B0F2FF', ribbonShimmer: '#F0FCFF',
     travelerCore: '#FFFFFF', travelerRing: '#B0F2FF',
-    hazardFill: '#C80E8E', hazardRim: '#FFFFFF', hazardAccent: '#FF6AD5', hazardGlow: 'rgba(255, 106, 213, 0.46)',
+    hazardFill: '#D2402E', hazardRim: '#FFFFFF', hazardAccent: '#FF9C8C', hazardGlow: 'rgba(10, 20, 36, 0.14)',
     shardFill: '#FFD700', shardRim: '#8C4F00', portalOuter: '#A4F0FF', portalInner: '#FFFFFF', telegraphColor: '#FF4E5B',
   },
   // L5 — Berry Magenta (320°, dH=126°) + Deep Neon Crimson
@@ -480,7 +480,7 @@ export const REALMS: readonly RealmPalette[] = [
     peakTop: '#591442', peakBot: '#731E57', wispRgb: '255, 220, 242', deckRgb: '255, 236, 248',
     ribbonPrimary: '#FFFFFF', ribbonGlow: '#FFD0EE', ribbonShimmer: '#FFF4FA',
     travelerCore: '#FFFFFF', travelerRing: '#FFD0EE',
-    hazardFill: '#D41236', hazardRim: '#FFFFFF', hazardAccent: '#FF668A', hazardGlow: 'rgba(255, 92, 128, 0.48)',
+    hazardFill: '#12E0FF', hazardRim: '#06203A', hazardAccent: '#BDF7FF', hazardGlow: 'rgba(10, 20, 36, 0.14)',
     shardFill: '#FFD700', shardRim: '#8C4F00', portalOuter: '#FFD4EE', portalInner: '#FFFFFF', telegraphColor: '#FF4E5B',
   },
   // L6 — Midnight Navy (224°, dH=96°) + Neon Hot Pink
@@ -491,7 +491,7 @@ export const REALMS: readonly RealmPalette[] = [
     peakTop: '#0F1F4D', peakBot: '#162B66', wispRgb: '214, 228, 255', deckRgb: '234, 241, 255',
     ribbonPrimary: '#FFFFFF', ribbonGlow: '#BED2FF', ribbonShimmer: '#F2F6FF',
     travelerCore: '#FFFFFF', travelerRing: '#BED2FF',
-    hazardFill: '#E01474', hazardRim: '#FFFFFF', hazardAccent: '#FF72B8', hazardGlow: 'rgba(255, 86, 174, 0.48)',
+    hazardFill: '#B80F2E', hazardRim: '#FFFFFF', hazardAccent: '#FF8FA2', hazardGlow: 'rgba(10, 20, 36, 0.14)',
     shardFill: '#FFD700', shardRim: '#8C4F00', portalOuter: '#B8CEFF', portalInner: '#FFFFFF', telegraphColor: '#FF4E5B',
   },
   // L7 — Emerald Meadow (145°, dH=79°) + Bright Red
@@ -502,7 +502,7 @@ export const REALMS: readonly RealmPalette[] = [
     peakTop: '#144B2B', peakBot: '#1C6339', wispRgb: '214, 255, 226', deckRgb: '234, 255, 240',
     ribbonPrimary: '#FFFFFF', ribbonGlow: '#BAFFD0', ribbonShimmer: '#F2FFF6',
     travelerCore: '#FFFFFF', travelerRing: '#BAFFD0',
-    hazardFill: '#D41132', hazardRim: '#FFFFFF', hazardAccent: '#FF5E78', hazardGlow: 'rgba(255, 74, 102, 0.46)',
+    hazardFill: '#D2402E', hazardRim: '#FFFFFF', hazardAccent: '#FF9C8C', hazardGlow: 'rgba(10, 20, 36, 0.14)',
     shardFill: '#FFD700', shardRim: '#8C4F00', portalOuter: '#A4FFC2', portalInner: '#FFFFFF', telegraphColor: '#FF4E5B',
   },
   // L8 — Royal Indigo (245°, dH=100°) + Hot Pink-Crimson
@@ -513,7 +513,7 @@ export const REALMS: readonly RealmPalette[] = [
     peakTop: '#262163', peakBot: '#332C82', wispRgb: '226, 222, 255', deckRgb: '240, 238, 255',
     ribbonPrimary: '#FFFFFF', ribbonGlow: '#CCC6FF', ribbonShimmer: '#F6F4FF',
     travelerCore: '#FFFFFF', travelerRing: '#CCC6FF',
-    hazardFill: '#DB145E', hazardRim: '#FFFFFF', hazardAccent: '#FF7EB0', hazardGlow: 'rgba(255, 92, 156, 0.46)',
+    hazardFill: '#C25400', hazardRim: '#FFFFFF', hazardAccent: '#FFB45A', hazardGlow: 'rgba(10, 20, 36, 0.14)',
     shardFill: '#FFD700', shardRim: '#8C4F00', portalOuter: '#C8C0FF', portalInner: '#FFFFFF', telegraphColor: '#FF4E5B',
   },
   // L9 — Crimson Dusk (336°, dH=91°) + Deep Electric Magenta / Navy Core
@@ -524,7 +524,7 @@ export const REALMS: readonly RealmPalette[] = [
     peakTop: '#591632', peakBot: '#732042', wispRgb: '255, 222, 234', deckRgb: '255, 238, 244',
     ribbonPrimary: '#FFFFFF', ribbonGlow: '#FFCCE0', ribbonShimmer: '#FFF4F8',
     travelerCore: '#FFFFFF', travelerRing: '#FFCCE0',
-    hazardFill: '#D40F38', hazardRim: '#FFFFFF', hazardAccent: '#FF6A88', hazardGlow: 'rgba(255, 82, 118, 0.46)',
+    hazardFill: '#12E0FF', hazardRim: '#06203A', hazardAccent: '#BDF7FF', hazardGlow: 'rgba(10, 20, 36, 0.14)',
     shardFill: '#FFD700', shardRim: '#8C4F00', portalOuter: '#FFC6DC', portalInner: '#FFFFFF', telegraphColor: '#FF4E5B',
   },
   // L10 — Cobalt Ocean (214°, dH=122°) + Bright Coral Red
@@ -535,7 +535,7 @@ export const REALMS: readonly RealmPalette[] = [
     peakTop: '#0E376E', peakBot: '#15498F', wispRgb: '214, 238, 255', deckRgb: '234, 246, 255',
     ribbonPrimary: '#FFFFFF', ribbonGlow: '#B8E0FF', ribbonShimmer: '#F2F9FF',
     travelerCore: '#FFFFFF', travelerRing: '#B8E0FF',
-    hazardFill: '#DC163E', hazardRim: '#FFFFFF', hazardAccent: '#FF6A88', hazardGlow: 'rgba(255, 82, 118, 0.48)',
+    hazardFill: '#FFFFFF', hazardRim: '#10234A', hazardAccent: '#A9BCE0', hazardGlow: 'rgba(10, 20, 36, 0.14)',
     shardFill: '#FFD700', shardRim: '#8C4F00', portalOuter: '#AEE0FF', portalInner: '#FFFFFF', telegraphColor: '#FF4E5B',
   },
   // L11 — Mint-Forest Breeze (145°, dH=69°) + Deep Crimson
@@ -546,7 +546,7 @@ export const REALMS: readonly RealmPalette[] = [
     peakTop: '#124728', peakBot: '#195E36', wispRgb: '214, 255, 228', deckRgb: '234, 255, 241',
     ribbonPrimary: '#FFFFFF', ribbonGlow: '#B8FFD2', ribbonShimmer: '#F2FFF6',
     travelerCore: '#FFFFFF', travelerRing: '#B8FFD2',
-    hazardFill: '#B80B32', hazardRim: '#FFFFFF', hazardAccent: '#FF5277', hazardGlow: 'rgba(255, 82, 119, 0.46)',
+    hazardFill: '#7C2CFF', hazardRim: '#FFFFFF', hazardAccent: '#CDB0FF', hazardGlow: 'rgba(10, 20, 36, 0.14)',
     shardFill: '#FFD700', shardRim: '#8C4F00', portalOuter: '#A4FFC6', portalInner: '#FFFFFF', telegraphColor: '#FF4E5B',
   },
   // L12 — Amethyst Prism (271°, dH=126°) + Shouting Red
@@ -557,7 +557,7 @@ export const REALMS: readonly RealmPalette[] = [
     peakTop: '#401C63', peakBot: '#53277D', wispRgb: '242, 222, 255', deckRgb: '250, 236, 255',
     ribbonPrimary: '#FFFFFF', ribbonGlow: '#E8C6FF', ribbonShimmer: '#FBF2FF',
     travelerCore: '#FFFFFF', travelerRing: '#E8C6FF',
-    hazardFill: '#D91438', hazardRim: '#FFFFFF', hazardAccent: '#FF6E88', hazardGlow: 'rgba(255, 86, 116, 0.46)',
+    hazardFill: '#C25400', hazardRim: '#FFFFFF', hazardAccent: '#FFB45A', hazardGlow: 'rgba(10, 20, 36, 0.14)',
     shardFill: '#FFD700', shardRim: '#8C4F00', portalOuter: '#E4BFFF', portalInner: '#FFFFFF', telegraphColor: '#FF4E5B',
   },
   // L13 — Arctic Turquoise (189°, dH=82°) + Deep Magenta
@@ -568,7 +568,7 @@ export const REALMS: readonly RealmPalette[] = [
     peakTop: '#094B57', peakBot: '#0F6373', wispRgb: '212, 252, 255', deckRgb: '234, 254, 255',
     ribbonPrimary: '#FFFFFF', ribbonGlow: '#B2FAFF', ribbonShimmer: '#F0FFFF',
     travelerCore: '#FFFFFF', travelerRing: '#B2FAFF',
-    hazardFill: '#C40C72', hazardRim: '#FFFFFF', hazardAccent: '#FF66B8', hazardGlow: 'rgba(255, 102, 184, 0.46)',
+    hazardFill: '#B80F2E', hazardRim: '#FFFFFF', hazardAccent: '#FF8FA2', hazardGlow: 'rgba(10, 20, 36, 0.14)',
     shardFill: '#FFD700', shardRim: '#8C4F00', portalOuter: '#9CF5FF', portalInner: '#FFFFFF', telegraphColor: '#FF4E5B',
   },
   // L14 — Velvet Orchid (302°, dH=113°) + Bright Red
@@ -579,7 +579,7 @@ export const REALMS: readonly RealmPalette[] = [
     peakTop: '#521750', peakBot: '#6B2168', wispRgb: '255, 222, 254', deckRgb: '255, 238, 255',
     ribbonPrimary: '#FFFFFF', ribbonGlow: '#FFC8FC', ribbonShimmer: '#FFF2FF',
     travelerCore: '#FFFFFF', travelerRing: '#FFC8FC',
-    hazardFill: '#D8123C', hazardRim: '#FFFFFF', hazardAccent: '#FF6686', hazardGlow: 'rgba(255, 86, 122, 0.46)',
+    hazardFill: '#FFFFFF', hazardRim: '#10234A', hazardAccent: '#A9BCE0', hazardGlow: 'rgba(10, 20, 36, 0.14)',
     shardFill: '#FFD700', shardRim: '#8C4F00', portalOuter: '#FFC6FA', portalInner: '#FFFFFF', telegraphColor: '#FF4E5B',
   },
   // L15 — Cerulean Sky (212°, dH=90°) + Neon Hot Pink
@@ -590,7 +590,7 @@ export const REALMS: readonly RealmPalette[] = [
     peakTop: '#103969', peakBot: '#184B87', wispRgb: '214, 236, 255', deckRgb: '234, 245, 255',
     ribbonPrimary: '#FFFFFF', ribbonGlow: '#BCE0FF', ribbonShimmer: '#F0F7FF',
     travelerCore: '#FFFFFF', travelerRing: '#BCE0FF',
-    hazardFill: '#E0147A', hazardRim: '#FFFFFF', hazardAccent: '#FF76B8', hazardGlow: 'rgba(255, 92, 174, 0.48)',
+    hazardFill: '#D2402E', hazardRim: '#FFFFFF', hazardAccent: '#FF9C8C', hazardGlow: 'rgba(10, 20, 36, 0.14)',
     shardFill: '#FFD700', shardRim: '#8C4F00', portalOuter: '#AEE0FF', portalInner: '#FFFFFF', telegraphColor: '#FF4E5B',
   },
   // L16 — Seafoam Emerald (150°, dH=62°) + Deep Crimson
@@ -601,7 +601,7 @@ export const REALMS: readonly RealmPalette[] = [
     peakTop: '#134A2E', peakBot: '#1B613E', wispRgb: '214, 255, 234', deckRgb: '234, 255, 244',
     ribbonPrimary: '#FFFFFF', ribbonGlow: '#B8FFE0', ribbonShimmer: '#F2FFF8',
     travelerCore: '#FFFFFF', travelerRing: '#B8FFE0',
-    hazardFill: '#BA0B2E', hazardRim: '#FFFFFF', hazardAccent: '#FF4D6D', hazardGlow: 'rgba(255, 77, 109, 0.46)',
+    hazardFill: '#7C2CFF', hazardRim: '#FFFFFF', hazardAccent: '#CDB0FF', hazardGlow: 'rgba(10, 20, 36, 0.14)',
     shardFill: '#FFD700', shardRim: '#8C4F00', portalOuter: '#9EFFD4', portalInner: '#FFFFFF', telegraphColor: '#FF4E5B',
   },
   // L17 — Ultraviolet Dusk (262°, dH=112°) + Electric Hot Pink
@@ -612,7 +612,7 @@ export const REALMS: readonly RealmPalette[] = [
     peakTop: '#391F66', peakBot: '#4A2982', wispRgb: '238, 222, 255', deckRgb: '247, 236, 255',
     ribbonPrimary: '#FFFFFF', ribbonGlow: '#DEC2FF', ribbonShimmer: '#F9F2FF',
     travelerCore: '#FFFFFF', travelerRing: '#DEC2FF',
-    hazardFill: '#D91463', hazardRim: '#FFFFFF', hazardAccent: '#FF78B0', hazardGlow: 'rgba(255, 92, 160, 0.46)',
+    hazardFill: '#C25400', hazardRim: '#FFFFFF', hazardAccent: '#FFB45A', hazardGlow: 'rgba(10, 20, 36, 0.14)',
     shardFill: '#FFD700', shardRim: '#8C4F00', portalOuter: '#DAB8FF', portalInner: '#FFFFFF', telegraphColor: '#FF4E5B',
   },
   // L18 — Neon Lagoon (192°, dH=70°) + Shouting Magenta
@@ -623,7 +623,7 @@ export const REALMS: readonly RealmPalette[] = [
     peakTop: '#09475E', peakBot: '#0F607D', wispRgb: '212, 250, 255', deckRgb: '234, 252, 255',
     ribbonPrimary: '#FFFFFF', ribbonGlow: '#AEF2FF', ribbonShimmer: '#F0FCFF',
     travelerCore: '#FFFFFF', travelerRing: '#AEF2FF',
-    hazardFill: '#CC107C', hazardRim: '#FFFFFF', hazardAccent: '#FF6EC2', hazardGlow: 'rgba(255, 110, 194, 0.46)',
+    hazardFill: '#B80F2E', hazardRim: '#FFFFFF', hazardAccent: '#FF8FA2', hazardGlow: 'rgba(10, 20, 36, 0.14)',
     shardFill: '#FFD700', shardRim: '#8C4F00', portalOuter: '#9EEFFF', portalInner: '#FFFFFF', telegraphColor: '#FF4E5B',
   },
   // L19 — Fuchsia Twilight (332°, dH=140°) + Deep Neon Red
@@ -634,7 +634,7 @@ export const REALMS: readonly RealmPalette[] = [
     peakTop: '#571535', peakBot: '#701E46', wispRgb: '255, 222, 238', deckRgb: '255, 238, 246',
     ribbonPrimary: '#FFFFFF', ribbonGlow: '#FFC8E2', ribbonShimmer: '#FFF2F8',
     travelerCore: '#FFFFFF', travelerRing: '#FFC8E2',
-    hazardFill: '#D40F38', hazardRim: '#FFFFFF', hazardAccent: '#FF6688', hazardGlow: 'rgba(255, 86, 122, 0.46)',
+    hazardFill: '#12E0FF', hazardRim: '#06203A', hazardAccent: '#BDF7FF', hazardGlow: 'rgba(10, 20, 36, 0.14)',
     shardFill: '#FFD700', shardRim: '#8C4F00', portalOuter: '#FFC6E0', portalInner: '#FFFFFF', telegraphColor: '#FF4E5B',
   },
   // L20 — Emerald Abyss (142°, dH=170°, wraparound dH to L1 = 73°) + Shouting Crimson
@@ -645,7 +645,7 @@ export const REALMS: readonly RealmPalette[] = [
     peakTop: '#114726', peakBot: '#185E34', wispRgb: '214, 255, 228', deckRgb: '234, 255, 241',
     ribbonPrimary: '#FFFFFF', ribbonGlow: '#BAFFD4', ribbonShimmer: '#F2FFF6',
     travelerCore: '#FFFFFF', travelerRing: '#BAFFD4',
-    hazardFill: '#D41238', hazardRim: '#FFFFFF', hazardAccent: '#FF5E80', hazardGlow: 'rgba(255, 74, 114, 0.48)',
+    hazardFill: '#FFFFFF', hazardRim: '#10234A', hazardAccent: '#A9BCE0', hazardGlow: 'rgba(10, 20, 36, 0.14)',
     shardFill: '#FFD700', shardRim: '#8C4F00', portalOuter: '#A4FFC6', portalInner: '#FFFFFF', telegraphColor: '#FF4E5B',
   },
 ] as const;
@@ -672,10 +672,10 @@ export const BONUS_RIFT_PALETTE: RealmPalette = {
   ribbonShimmer: '#FFFDF2',
   travelerCore: '#FFFFFF',
   travelerRing: '#FFF0A8',
-  hazardFill: '#D91432',
+  hazardFill: '#D2402E',
   hazardRim: '#FFFFFF',
-  hazardAccent: '#FF5E78',
-  hazardGlow: 'rgba(255, 94, 120, 0.44)',
+  hazardAccent: '#FF9C8C',
+  hazardGlow: 'rgba(10, 20, 36, 0.14)',
   shardFill: '#FFD700',
   shardRim: '#8C4F00',
   portalOuter: '#FFE885',
